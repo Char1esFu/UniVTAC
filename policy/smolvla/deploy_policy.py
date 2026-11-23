@@ -1,8 +1,8 @@
 """SmolVLA deployment policy for the UniVTAC evaluation harness.
 
 This is the deploy-time bridge between UniVTAC's :class:`BaseTask` observation
-dictionaries and the visuo-tactile SmolVLA policy living in
-``UniVTAC/policy/smolvla/src/lerobot``. The class follows the same contract
+dictionaries and the visuo-tactile SmolVLA policy of the smolvla-wam repo (its LeRobot copy, installed in the
+venv `smolvla_python`, default ~/proj/smolvla-wam/.venv). The class follows the same contract
 as :class:`policy.ACT.deploy_policy.Policy`:
 
 * ``__init__(args)``  -- load checkpoint + processors, read deploy.yml-ish args.
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import deque
 import base64
 import secrets
 import socket
@@ -41,8 +42,8 @@ from typing import Any
 import numpy as np
 import yaml
 
-# Make the locally vendored lerobot importable.
-_SMOLVLA_DIR = Path(__file__).resolve().parent
+_SMOLVLA_DIR = Path(__file__).resolve().parent  # UniVTAC/policy/smolvla (the deploy files)
+_DEFAULT_ROOT = Path.home() / "proj" / "smolvla-wam"  # the smolvla-wam clone: venv and checkpoints
 sys.path.append(str(_SMOLVLA_DIR.parent))  # for the relative _base_policy import
 
 from .._base_policy import BasePolicy  # noqa: E402
@@ -140,21 +141,50 @@ def _instruction_for(instruction: str | None, task_name: str, use_env_instructio
     return task_name.replace("_", " ")
 
 
-def get_run_tag(args: dict) -> str:
-    """Run suffix that names both the checkpoint and the eval result dir.
-
-    scripts/train.sh writes outputs/smolvla_vitac_{task}-{config}-{num}_{RUN_TAG suffix},
-    "vitac" by default. Select another run with TRAIN_CONFIG (e.g. fp32_scratch).
-    """
+def _train_config_name(args: dict) -> str:
+    """The training run suffix: scripts/train_cluster.sbatch writes outputs/smolvla_vitac_{task}-{config}-{num}_{suffix}
+    (fp32_scratch, wam, wam_tacfrozen). Select the run with TRAIN_CONFIG."""
     return args.get("train_config_name") or os.environ.get("TRAIN_CONFIG") or "vitac"
 
 
+def _replan_every(args: dict) -> int:
+    """0: predict a chunk every step and average overlapping predictions (temporal
+    aggregation). n > 0: execute the first n actions of a chunk, then predict again.
+    SMOLVLA_REPLAN_EVERY overrides smolvla_replan_every from the deploy yml."""
+    return int(os.environ.get("SMOLVLA_REPLAN_EVERY") or args.get("smolvla_replan_every") or 0)
+
+
+def _use_rtc(args: dict) -> bool:
+    """Real-Time Chunking guidance between consecutive chunks (needs replan_every > 0).
+    SMOLVLA_RTC=1/0 overrides smolvla_rtc from the deploy yml."""
+    env = os.environ.get("SMOLVLA_RTC")
+    if env is not None:
+        return env.strip().lower() in ("1", "true", "yes")
+    return bool(args.get("smolvla_rtc", False))
+
+
+def get_run_tag(args: dict) -> str:
+    """Name of the eval result dir: the checkpoint run, plus the execution mode if not the default."""
+    n = _replan_every(args)
+    if n <= 0:
+        return _train_config_name(args)
+    return _train_config_name(args) + (f"-rtc{n}" if _use_rtc(args) else f"-replan{n}")
+
+
 def _resolve_ckpt_dir(args: dict) -> Path:
+    """
+    `ckpt_dir`, else `{smolvla_outputs_root}/smolvla_vitac_{task}-{config}-{EP_NUM}_{TRAIN_CONFIG}/checkpoints/last/
+    pretrained_model` (a run dir copied from the cluster), else the same run under `smolvla_archive_root` (the
+    earlier runs with head and wrist cameras for every task).
+    """
     if args.get("ckpt_dir"):
-        return Path(args["ckpt_dir"])
+        return Path(args["ckpt_dir"]).expanduser()
     ep_num = args.get("expert_data_num") or os.environ.get("EP_NUM") or "100"
-    run = f"smolvla_vitac_{args['task_name']}-{args['task_config']}-{ep_num}_{get_run_tag(args)}"
-    return _SMOLVLA_DIR / "outputs" / run / "checkpoints" / "last" / "pretrained_model"
+    run = f"smolvla_vitac_{args['task_name']}-{args['task_config']}-{ep_num}_{_train_config_name(args)}"
+    roots = [args.get("smolvla_outputs_root") or _DEFAULT_ROOT / "outputs",
+             args.get("smolvla_archive_root") or _DEFAULT_ROOT / "outputs_archive"]
+    dirs = [Path(r).expanduser() / run / "checkpoints" / "last" / "pretrained_model" for r in roots]
+    return next((d for d in dirs if d.exists()), dirs[0])
 
 
 class _SmolVLALocalPolicy(BasePolicy):
@@ -176,7 +206,6 @@ class _SmolVLALocalPolicy(BasePolicy):
     def __init__(self, args: dict):
         import torch
 
-        sys.path.insert(0, str(_SMOLVLA_DIR / "src"))
         from huggingface_hub.constants import SAFETENSORS_SINGLE_FILE
         from lerobot.configs import PreTrainedConfig
         from lerobot.processor import (
@@ -232,13 +261,29 @@ class _SmolVLALocalPolicy(BasePolicy):
         self.temporal_agg_max_timesteps = int(cfg.get("smolvla_temporal_agg_max_timesteps", 1000))
         self.temporal_agg_action_dim = int(cfg.get("smolvla_temporal_agg_action_dim", 9))
         self.temporal_agg_k = float(cfg.get("smolvla_temporal_agg_k", 0.01))
+        self.replan_every = _replan_every(cfg)
+        self.use_rtc = _use_rtc(cfg)
+        if self.use_rtc and self.replan_every <= 0:
+            raise ValueError("smolvla_rtc needs smolvla_replan_every > 0")
+        self.rtc_max_guidance_weight = float(cfg.get("smolvla_rtc_max_guidance_weight", 10.0))
+        self.rtc_schedule = str(cfg.get("smolvla_rtc_schedule", "LINEAR")).upper()
+        self._action_queue: deque = deque()
+        self._prev_chunk = None  # last chunk in model (normalized) space, for RTC
+        print(f"[smolvla] execution: " + (
+            (f"first {self.replan_every} actions per chunk"
+             + (f", RTC guidance (max weight {self.rtc_max_guidance_weight}, {self.rtc_schedule})" if self.use_rtc else ""))
+            if self.replan_every > 0
+            else f"temporal aggregation every step (k={self.temporal_agg_k})"))
 
         # ------------------------------------------------------------------ model + processors
         print(f"[smolvla] loading policy from {ckpt_dir}")
         model_file = ckpt_dir / SAFETENSORS_SINGLE_FILE
         adapter_file = ckpt_dir / "adapter_model.safetensors"
         if model_file.exists():
-            self.model = SmolVLAPolicy.from_pretrained(str(ckpt_dir)).to(self.device).eval()
+            # The tactile encoder weights are in the checkpoint: do not load its pretrained file (a cluster path).
+            policy_config = PreTrainedConfig.from_pretrained(str(ckpt_dir))
+            policy_config.vitac_pretrained_path = None
+            self.model = SmolVLAPolicy.from_pretrained(str(ckpt_dir), config=policy_config).to(self.device).eval()
         elif adapter_file.exists():
             from peft import PeftConfig, PeftModel
 
@@ -276,6 +321,12 @@ class _SmolVLALocalPolicy(BasePolicy):
             )
 
         self.model_config = _get_policy_config(self.model)
+        # The SmolVLAPolicy itself (under a PEFT wrapper when the checkpoint is an adapter).
+        self._policy = self.model.get_base_model() if hasattr(self.model, "get_base_model") else self.model
+        self.wam_enabled = bool(getattr(self.model_config, "wam_enabled", False))
+        if self.wam_enabled:
+            print(f"[smolvla] world action model: window offsets {self.model_config.wam_history_offsets}, "
+                  f"inference mode {self.model_config.wam_inference_mode}")
         if self.image_size is None:
             self.image_size = self._feature_hw(default=(256, 256), tactile=False)
         if self.tactile_size is None:
@@ -288,6 +339,18 @@ class _SmolVLALocalPolicy(BasePolicy):
             self.model_config.n_action_steps = min(
                 self.n_action_steps, self.model_config.chunk_size
             )
+
+        if self.use_rtc:
+            from lerobot.configs.types import RTCAttentionSchedule
+            from lerobot.policies.rtc.configuration_rtc import RTCConfig
+
+            self.model_config.rtc_config = RTCConfig(
+                enabled=True,
+                prefix_attention_schedule=RTCAttentionSchedule[self.rtc_schedule],
+                max_guidance_weight=self.rtc_max_guidance_weight,
+                execution_horizon=self.model_config.chunk_size - self.replan_every,
+            )
+            self.model.init_rtc_processor()
 
         preprocessor_config = ckpt_dir / f"{POLICY_PREPROCESSOR_DEFAULT_NAME}.json"
         postprocessor_config = ckpt_dir / f"{POLICY_POSTPROCESSOR_DEFAULT_NAME}.json"
@@ -502,11 +565,7 @@ class _SmolVLALocalPolicy(BasePolicy):
         # device-places, normalizes state).
         batch = self.pre(batch)
 
-        with torch.no_grad():
-            action_chunk = self.model.predict_action_chunk(batch)
-
-        action_chunk = self.post(action_chunk)
-        action_np = self._aggregate_action_chunk(action_chunk)
+        action_np = self._next_action(batch)
 
         action_t = torch.from_numpy(action_np).to(task.device).float()
         # SmolVLA action is the next-step joint pose; UniVTAC uses 'qpos' for joint targets.
@@ -526,17 +585,48 @@ class _SmolVLALocalPolicy(BasePolicy):
         batch["task"] = self._cached_instruction
         batch = self.pre(batch)
 
-        with torch.no_grad():
-            action_chunk = self.model.predict_action_chunk(batch)
+        return self._next_action(batch)
 
-        action_chunk = self.post(action_chunk)
-        return self._aggregate_action_chunk(action_chunk)
+    def _next_action(self, batch) -> np.ndarray:
+        """Action for this step: temporal aggregation, or the next queued action of the last chunk.
+
+        With RTC (synchronous, inference delay 0) the new chunk is guided towards
+        the part of the previous chunk that was not executed, so consecutive
+        chunks join up instead of jumping at the switch.
+        """
+        import torch
+
+        if self.replan_every > 0 and self._action_queue:
+            if self.wam_enabled:
+                # The world action model's observation window advances every env step, as in
+                # training (one dataset frame per step), also on steps without a new chunk.
+                self._policy.wam_observe(batch)
+            return self._action_queue.popleft()
+        kwargs = {}
+        if self.use_rtc and self._prev_chunk is not None:
+            left_over = self._prev_chunk[:, self.replan_every :]
+            kwargs = {
+                "inference_delay": 0,
+                "prev_chunk_left_over": left_over,
+                "execution_horizon": left_over.shape[1],
+            }
+        with torch.no_grad():  # RTC re-enables grad internally for its guidance term
+            raw_chunk = self.model.predict_action_chunk(batch, **kwargs)
+        self._prev_chunk = raw_chunk.detach()
+        action_chunk = self.post(raw_chunk.detach())
+        if self.replan_every <= 0:
+            return self._aggregate_action_chunk(action_chunk)
+        chunk = torch.as_tensor(action_chunk, dtype=torch.float32).reshape(-1, self.temporal_agg_action_dim)
+        self._action_queue.extend(a.cpu().numpy() for a in chunk[: self.replan_every])
+        return self._action_queue.popleft()
 
     def reset(self):
         """Reset SmolVLA's internal action queue and clear cached instruction."""
         self._instruction_set = False
         self._cached_instruction = None
         self._reset_temporal_aggregation()
+        self._action_queue.clear()
+        self._prev_chunk = None
         if hasattr(self.model, "reset"):
             self.model.reset()
 
@@ -599,7 +689,7 @@ class _SmolVLAFastAPIClient:
         self.repo_root = self.smolvla_dir.parents[1]
         self.host = str(args.get("smolvla_host", os.environ.get("SMOLVLA_HOST", "127.0.0.1")))
         self.port = int(args.get("smolvla_port", os.environ.get("SMOLVLA_PORT", 0)) or 0)
-        self.python = Path(args.get("smolvla_python", self.smolvla_dir / ".venv" / "bin" / "python"))
+        self.python = Path(args.get("smolvla_python") or _DEFAULT_ROOT / ".venv" / "bin" / "python").expanduser()
         self.startup_timeout = float(args.get("smolvla_startup_timeout", 300))
         self.request_timeout = float(args.get("smolvla_request_timeout", 300))
         self.authkey = str(args.get("smolvla_authkey", os.environ.get("SMOLVLA_AUTHKEY", "")))

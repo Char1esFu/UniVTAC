@@ -1,11 +1,7 @@
-.vscode
-/build
 **/__pycache__/
-**/*.egg-info
 
+# Left over from training in this directory (now the smolvla-wam repo)
 /data
 /.venv
 /uv.lock
-/outputs
-# Training / processing logs written by `... | tee *.log` (see README)
 *.log
