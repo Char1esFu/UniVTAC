@@ -2,6 +2,8 @@
 """
 DETR model and criterion classes.
 """
+import copy
+
 import torch
 from torch import nn
 from torch.autograd import Variable
@@ -36,7 +38,8 @@ def get_sinusoid_encoding_table(n_position, d_hid):
 class DETRVAE(nn.Module):
     """ This is the DETR module that performs object detection """
 
-    def __init__(self, backbones, transformer, encoder, state_dim, num_queries, camera_names, tactile_names):
+    def __init__(self, backbones, transformer, encoder, state_dim, num_queries, camera_names, tactile_names,
+                 wam_tactile_offsets=None):
         """ Initializes the model.
         Parameters:
             backbones: torch module of the backbone to be used. See backbone.py
@@ -55,7 +58,11 @@ class DETRVAE(nn.Module):
         hidden_dim = transformer.d_model
         self.action_head = nn.Linear(hidden_dim, state_dim)
         self.is_pad_head = nn.Linear(hidden_dim, 1)
-        self.query_embed = nn.Embedding(num_queries, hidden_dim)
+        # World action model: one extra decoder query per (future tactile frame, stream). The decoder's
+        # self-attention is bidirectional, so the action queries attend to the predicted future touch.
+        self.wam_tactile_offsets = list(wam_tactile_offsets or [])
+        self.num_wam_queries = len(self.wam_tactile_offsets) * len(tactile_names)
+        self.query_embed = nn.Embedding(num_queries + self.num_wam_queries, hidden_dim)
         if backbones is not None:
             self.vision_input_proj =nn.Conv2d(backbones[0].num_channels, hidden_dim, kernel_size=1)
             self.tactile_input_proj =nn.Conv2d(backbones[1].num_channels, hidden_dim, kernel_size=1)
@@ -67,6 +74,18 @@ class DETRVAE(nn.Module):
             self.input_proj_env_state = nn.Linear(7, hidden_dim)
             self.pos = torch.nn.Embedding(2, hidden_dim)
             self.backbones = None
+
+        self.wam_tactile_target = None
+        if self.num_wam_queries:
+            tactile = backbones[1]
+            if tactile.tactile_type != 'feat':
+                raise NotImplementedError("wam_tactile_offsets needs tactile_type 'feat' (one latent per image)")
+            self.wam_tactile_head = nn.Linear(hidden_dim, tactile.num_channels)
+            # Targets: an EMA copy of the fine-tuned tactile backbone (a target encoder trained by its
+            # own prediction loss could collapse to a constant). Updated by update_wam_ema().
+            self.wam_tactile_target = copy.deepcopy(tactile.backbone)
+            for p in self.wam_tactile_target.parameters():
+                p.requires_grad = False
 
         # encoder extra parameters
         self.latent_dim = 32  # final size of latent z # TODO tune
@@ -151,9 +170,33 @@ class DETRVAE(nn.Module):
             env_state = self.input_proj_env_state(env_state)
             transformer_input = torch.cat([qpos, env_state], axis=1)  # seq length = 2
             hs = self.transformer(transformer_input, None, self.query_embed.weight, self.pos.weight)[0]
-        a_hat = self.action_head(hs)
-        is_pad_hat = self.is_pad_head(hs)
-        return a_hat, is_pad_hat, [mu, logvar]
+        a_hat = self.action_head(hs[:, :self.num_queries])
+        is_pad_hat = self.is_pad_head(hs[:, :self.num_queries])
+        tac_hat = None
+        if self.num_wam_queries:
+            # (bs, future frames, streams, latent dim)
+            tac_hat = self.wam_tactile_head(hs[:, self.num_queries:]).view(
+                bs, len(self.wam_tactile_offsets), len(self.tactile_names), -1)
+        return a_hat, is_pad_hat, [mu, logvar], tac_hat
+
+    @torch.no_grad()
+    def wam_tactile_targets(self, tac_future):
+        """Future tactile images (bs, frames, streams, 3, H, W) -> layer-normalized EMA latents."""
+        self.wam_tactile_target.eval()
+        bs, frames, streams = tac_future.shape[:3]
+        latents = self.wam_tactile_target(tac_future.flatten(0, 2))  # (bs*frames*streams, latent dim)
+        latents = latents.view(bs, frames, streams, -1)
+        return nn.functional.layer_norm(latents, latents.shape[-1:])
+
+    @torch.no_grad()
+    def update_wam_ema(self, decay):
+        if self.wam_tactile_target is None:
+            return
+        online = self.backbones[1].backbone
+        for p_t, p_o in zip(self.wam_tactile_target.parameters(), online.parameters(), strict=True):
+            p_t.lerp_(p_o.detach(), 1.0 - decay)
+        for b_t, b_o in zip(self.wam_tactile_target.buffers(), online.buffers(), strict=True):
+            b_t.copy_(b_o)
 
 
 class CNNMLP(nn.Module):
@@ -239,6 +282,17 @@ def build_encoder(args):
     return encoder
 
 
+def wam_tactile_offsets(args):
+    """Dataset frame offsets of the predicted tactile frames, [] without the world action model."""
+    if not getattr(args, 'wam_enabled', False):
+        return []
+    offsets = getattr(args, 'wam_tactile_future_offsets', None)
+    if offsets is None:
+        stride = getattr(args, 'wam_tactile_future_stride', 5)
+        offsets = [stride * (i + 1) for i in range(getattr(args, 'wam_tactile_future_steps', 6))]
+    return sorted(offsets)
+
+
 def build(args):
     state_dim = args.state_dim  # TacArena: read from args
 
@@ -263,6 +317,7 @@ def build(args):
         num_queries=args.chunk_size,  #gyh
         camera_names=args.camera_names,
         tactile_names=args.tactile_names,
+        wam_tactile_offsets=wam_tactile_offsets(args),
     )
 
     n_parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)

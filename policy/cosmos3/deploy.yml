@@ -1,0 +1,40 @@
+# Basic experiment configuration (keep unchanged across policies)
+policy_name: cosmos3
+seed: 0
+ckpt_setting: 50
+instruction_type: seen
+instuction_file: null
+
+# ----- Cosmos3-specific deploy parameters -----
+# Checkpoint: {cosmos3_ckpt_root}/{task}_{TRAIN_CONFIG} (lerobot pretrained_model dir), TRAIN_CONFIG e.g.
+# tac-trainable. Results go to eval_result/cosmos3/{task}/deploy/{TRAIN_CONFIG}-<execution>/. The action
+# representation (absolute or FTP-1 relative) and the state input come from the checkpoint.
+cosmos3_ckpt_root: ~/proj/cosmos3-wam/ckpt
+# Python of the venv with the cosmos3-wam repo installed, which runs cosmos3_server.py.
+cosmos3_python: ~/proj/cosmos3-wam/.venv/bin/python
+# Execution (env COSMOS3_EXECUTION overrides): chunk (execute the first cosmos3_replan_every actions of each chunk,
+# then sample the next; deploy/{TRAIN_CONFIG}-replan{n}), rtc (as chunk, each chunk guided towards the unexecuted
+# rest of the previous one, Real-Time Chunking, synchronous, inference delay 0; -rtc{n}) or ensemble (a chunk every
+# step, the weighted mean of the last cosmos3_ensemble_first_n chunks' predictions for the step, weights
+# exp(-k * i) from the oldest, FTP-1's temporal ensemble; -ens{n}).
+cosmos3_execution: rtc
+# Tactile ablation of a model trained with touch (env COSMOS3_TACTILE_MASK overrides): none, static (the tactile
+# images held at the first observation of the episode; -tacstatic) or static_all (also the generated future tactile
+# frames held at it; -tacstaticall) or drop (no tactile tokens at all; -tacdrop).
+cosmos3_tactile_mask: none
+# Debug records of every episode in <eval dir>/debug/<seed>_<result>/ (policy inputs, actions, task ground truth,
+# model chunks and tactile latents; the recorders of UniVTAC's policy/_debug). Env COSMOS3_DEBUG=1/0 overrides. Read only: the policy
+# gets the same inputs either way.
+cosmos3_debug: true
+cosmos3_replan_every: 10
+cosmos3_rtc_max_guidance_weight: 10.0
+cosmos3_rtc_schedule: LINEAR
+cosmos3_ensemble_first_n: 20
+cosmos3_ensemble_k: 0.01
+# Weights in bfloat16 (as the Cosmos3-Edge base). Sampling: null keeps the checkpoint config's (unipc, 30 steps);
+# cosmos3_sampler unipc | euler.
+cosmos3_dtype: bfloat16
+cosmos3_num_inference_steps: null
+cosmos3_sampler: null
+# 0: start a local server subprocess on a free port.
+cosmos3_port: 0

@@ -53,6 +53,9 @@ class Policy(BasePolicy):
             "num_epochs": 1
         })
         
+        # Cameras the checkpoint was trained on: the wrist camera is fed whenever the config lists it.
+        self.use_wrist = self.camera_type == 'all' or 'cam_wrist' in train_config.get('camera_names', [])
+
         # Initialize ACT model (RoboTwin_Config=None for TacArena)
         self.model = ACT(train_config)
         print(f"ACT policy loaded from {ckpt_dir}")
@@ -90,7 +93,7 @@ class Policy(BasePolicy):
             img = img / 255.0  # Normalize to [0, 1]
             return img
 
-        if self.camera_type == 'all':
+        if self.use_wrist:
             cam_high = camera_transform(observation["observation"]["head"]["rgb"])
             cam_wrist = camera_transform(observation["observation"]["wrist"]["rgb"])
         else:
@@ -108,7 +111,7 @@ class Policy(BasePolicy):
             "tac_right": right_tac,
             "qpos": qpos.cpu().numpy()
         }
-        if self.camera_type == 'all':
+        if self.use_wrist:
             ret["cam_wrist"] = cam_wrist
         return ret
 

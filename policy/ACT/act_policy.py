@@ -29,14 +29,16 @@ class ACTPolicy(nn.Module):
         self.optimizer = optimizer
         self.kl_weight = args_override["kl_weight"]
         print(f"KL Weight {self.kl_weight}")
+        self.wam_tactile_loss_weight = args_override.get("wam_tactile_loss_weight", 1.0)
+        self.wam_tactile_ema_decay = args_override.get("wam_tactile_ema_decay", 0.999)
 
-    def __call__(self, qpos, cam_image, tac_image, actions=None, is_pad=None):
+    def __call__(self, qpos, cam_image, tac_image, actions=None, is_pad=None, tac_future=None, tac_future_valid=None):
         env_state = None
         if actions is not None:  # training time
             actions = actions[:, :self.model.num_queries]
             is_pad = is_pad[:, :self.model.num_queries]
 
-            a_hat, is_pad_hat, (mu, logvar) = self.model(qpos, cam_image, tac_image, env_state, actions, is_pad)
+            a_hat, is_pad_hat, (mu, logvar), tac_hat = self.model(qpos, cam_image, tac_image, env_state, actions, is_pad)
             total_kld, dim_wise_kld, mean_kld = kl_divergence(mu, logvar)
             loss_dict = dict()
             all_l1 = F.l1_loss(actions, a_hat, reduction="none")
@@ -44,10 +46,21 @@ class ACTPolicy(nn.Module):
             loss_dict["l1"] = l1
             loss_dict["kl"] = total_kld[0]
             loss_dict["loss"] = loss_dict["l1"] + loss_dict["kl"] * self.kl_weight
+            if tac_hat is not None:
+                # L1 to the EMA latents of the future tactile frames; frames past the episode end are left out.
+                target = self.model.wam_tactile_targets(tac_future)
+                per_frame = F.l1_loss(tac_hat, target, reduction="none").mean(dim=(2, 3))  # (bs, frames)
+                valid = tac_future_valid.float()
+                loss_dict["tactile_l1"] = (per_frame * valid).sum() / valid.sum().clamp(min=1.0)
+                loss_dict["loss"] = loss_dict["loss"] + self.wam_tactile_loss_weight * loss_dict["tactile_l1"]
             return loss_dict
         else:  # inference time
-            a_hat, _, (_, _) = self.model(qpos, cam_image, tac_image, env_state)  # no action, sample from prior
+            a_hat, _, (_, _), _ = self.model(qpos, cam_image, tac_image, env_state)  # no action, sample from prior
             return a_hat
+
+    def update_wam_ema(self):
+        """After every optimizer step: move the tactile target encoder towards the fine-tuned one."""
+        self.model.update_wam_ema(self.wam_tactile_ema_decay)
 
     def configure_optimizers(self):
         return self.optimizer
