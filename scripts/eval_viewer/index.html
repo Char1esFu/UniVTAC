@@ -338,7 +338,7 @@ function showEpisode() {
   $('slider').max = st ? st[st.length - 1] : 0;
   $('sync').textContent = data.frame_steps ? `Video: one frame every ${data.video_frequency} executed steps (${data.frame_steps.length} frames); the slider moves by step, the video shows the latest frame.` : (data.steps ? '' : 'No debug records for this run: video only.');
   const N = st ? st[st.length - 1] : undefined;
-  if (data.checks && st) charts.push(ChecksView(box, data.checks, st));
+  if (data.checks && st) charts.push(ChecksView(box, data.checks, st, e.result));
   if (data.geom && st) charts.push(ThreeDView(box, data.geom));
   const t = data.tactile;
   if (t) {
@@ -535,7 +535,7 @@ function ThreeDView(box, G) {
 }
 
 // ---------- success conditions of the task ----------
-function ChecksView(box, C, st) {
+function ChecksView(box, C, st, result) {
   const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = 'Success conditions';
   // early stops: "good" = not triggered
   const rows = [...C.success.map(r => ({...r, kind: 'success', good: r.ok})), ...C.early.map(r => ({...r, kind: 'early', good: r.ok.map(x => 1 - x)}))];
@@ -543,7 +543,7 @@ function ChecksView(box, C, st) {
   <div style="display:grid;grid-template-columns:minmax(220px,auto) 90px 1fr;gap:3px 10px;align-items:center;font-size:12px">
   ${rows.map((r, k) => `<span${r.kind === 'early' ? ' style="color:#e8a33d"' : ''}>${r.kind === 'early' ? 'early stop: ' : ''}${esc(r.label)}</span><span class="cv" data-k="${k}" style="font-variant-numeric:tabular-nums"></span><canvas class="cs" data-k="${k}" style="height:12px;width:100%"></canvas>`).join('')}
   <span><b>all success conditions</b></span><span class="cvAll"></span><canvas class="csAll" style="height:12px;width:100%"></canvas></div>
-  <div class="note">Green: the success condition holds (early stop: not triggered), red: it does not (early stop: triggered), grey: not checked. The recorded state is the one before the step's action is executed, so an episode that succeeds on its last action shows its last row just before success.</div>`;
+  <div class="note">Each row is the state when the policy chose that step's action, before the action is executed; the success check runs after the action. Green: the success condition holds (early stop: not triggered), red: it does not (early stop: triggered), grey: not checked.${result === 'success' ? ' <b>This episode succeeded after its last action</b>, whose resulting state is not recorded (marked ✓ at the end of the strip).' : ''}</div>`;
   box.appendChild(wrap);
   const cv = [...wrap.querySelectorAll('.cv')], cs = [...wrap.querySelectorAll('.cs')];
   const N = st.length;
@@ -562,8 +562,11 @@ function ChecksView(box, C, st) {
       cv[k].style.color = v === null ? '' : r.good[i] ? '#2e9d57' : '#e05a4a';
       strip(cs[k], r.good, r.value);
     });
-    wrap.querySelector('.cvAll').textContent = C.all[i] ? 'all ✓' : 'not yet';
-    strip(wrap.querySelector('.csAll'), C.all, null);
+    const last = i === N - 1 && result === 'success';
+    wrap.querySelector('.cvAll').textContent = C.all[i] ? 'all ✓' : last ? 'after this action ✓' : 'not yet';
+    wrap.querySelector('.cvAll').style.color = C.all[i] || last ? '#2e9d57' : '';
+    const cAll = wrap.querySelector('.csAll'); strip(cAll, C.all, null);
+    if (result === 'success') { const g = cAll.getContext('2d'), W = cAll.clientWidth, H = cAll.clientHeight; g.fillStyle = '#2e9d57'; g.fillRect(W - 6, 0, 6, H); g.fillStyle = '#fff'; g.font = 'bold 10px system-ui'; g.fillText('✓', W - 6, H - 2); }
   }
   return {draw};
 }
