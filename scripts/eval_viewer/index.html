@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eval viewer</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111418);--panel:light-dark(#f4f5f7,#1a1e24);--line:light-dark(#d9dce1,#2c323a);--ink:light-dark(#15181c,#e6e8eb);--mute:light-dark(#69707a,#8d959f);--acc:#0a5cff;--ok:#00a05a;--bad:#e6261f;--warn:#e69500}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:grid;grid-template-columns:340px minmax(0,1fr);height:100vh;overflow:hidden}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;background:var(--panel)}
+aside header{padding:12px 12px 8px;display:grid;gap:6px}
+aside h1{font-size:16px;margin:0}
+select,input[type=search]{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
+.lists{display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1.3fr);overflow:hidden;flex:1}
+.list{overflow:auto;border-top:1px solid var(--line)}
+.list h2{font-size:12px;color:var(--mute);margin:0;padding:6px 12px;position:sticky;top:0;background:var(--panel);display:flex;justify-content:space-between;gap:8px;align-items:center;z-index:1}
+.item{padding:5px 12px;cursor:pointer;border-left:3px solid transparent;display:flex;justify-content:space-between;gap:8px}
+.item:hover{background:light-dark(#e9ecf0,#232830)}
+.item.sel{border-left-color:var(--acc);background:light-dark(#e3ebff,#1d2a44)}
+.item .name{overflow-wrap:anywhere}
+.item .sub{color:var(--mute);font-size:12px}
+.rate{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{font-size:11px;padding:0 5px;border-radius:4px;white-space:nowrap}
+.success{color:var(--ok)}.failed{color:var(--bad)}
+.filters{display:flex;gap:4px}
+.filters button{font:inherit;font-size:11px;padding:1px 6px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+.filters button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+main{overflow:auto;padding:12px 16px 40px;display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:16px;align-items:start}
+#panels{position:sticky;top:0;border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:var(--panel);max-height:calc(100vh - 24px);overflow:auto;font-size:13px}
+#panels h3{font-size:13px;margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+#panels h3 span button{font:inherit;font-size:11px;padding:1px 6px;margin-left:3px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+#panels label{display:flex;gap:6px;align-items:flex-start;padding:3px 0;cursor:pointer;overflow-wrap:anywhere;line-height:1.3}
+#panels input{margin-top:2px;flex:none}
+#panels .grp{color:var(--mute);font-size:11px;margin:8px 0 2px}
+.chart.hidden,.row2>.hidden{display:none}
+.row2{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))!important}
+#head{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin-bottom:8px}
+#head h2{font-size:17px;margin:0}
+#meta{color:var(--mute);font-size:13px}
+video{width:100%;max-width:1100px;display:block;background:#000;border-radius:6px}
+#ctl{display:flex;gap:8px;align-items:center;max-width:1100px;margin:8px 0 4px}
+#ctl button{font:inherit;min-width:36px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
+#slider{flex:1;accent-color:var(--acc)}
+#ctl select{width:auto}
+#stepLabel{font-variant-numeric:tabular-nums;white-space:nowrap;min-width:150px;text-align:right}
+.charts{display:grid;gap:10px;max-width:1100px;margin-top:10px}
+.chart{border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--bg)}
+.chart .top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;align-items:baseline}
+.chart h3{font-size:13px;margin:0}
+.legend{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.legend span{cursor:pointer;white-space:nowrap}
+.legend span.off{opacity:.35}
+.legend i{display:inline-block;width:10px;height:3px;vertical-align:middle;margin-right:4px}
+canvas{width:100%;height:170px;display:block;cursor:crosshair;touch-action:none}
+.note{color:var(--mute);font-size:12px}
+details summary{cursor:pointer;color:var(--mute);margin:8px 0}
+.row2{display:grid;gap:10px}
+@media(max-width:900px){body{grid-template-columns:1fr;height:auto;overflow:auto}aside{max-height:50vh}.row2{grid-template-columns:1fr}main{grid-template-columns:1fr}#panels{position:static;max-height:none;order:-1}}
+label.chk{font-size:12px;color:var(--mute);white-space:nowrap}
+#png{max-width:1100px;width:100%;margin-top:6px}
+.lat{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:10px}
+.heat{display:grid;grid-template-columns:auto repeat(5,minmax(0,1fr));gap:4px 6px;align-items:center;font-size:12px}
+.heat canvas{height:auto;aspect-ratio:2/1;image-rendering:pixelated;cursor:default;border:1px solid var(--line)}
+.heat .h{color:var(--mute);text-align:center}
+.heat .v{color:var(--mute);text-align:center;font-variant-numeric:tabular-nums}
+#latSel{width:auto}
+.cbar{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--mute);margin-top:4px}
+.cbar i{display:inline-block;width:120px;height:8px;background:linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b)}
+@media(max-width:900px){.lat{grid-template-columns:1fr}}
+.ctl3{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.ctl3 select{width:auto;padding:1px 4px;font-size:12px}
+.views button{font:inherit;font-size:11px;padding:1px 6px;margin-left:2px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+canvas.c3{height:480px;cursor:grab;border-radius:4px;background:light-dark(#fafbfc,#0d1014)}
+.c3info{font-variant-numeric:tabular-nums;min-height:1.4em}
+</style>
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Eval viewer</h1>
+    <div class="filters" style="gap:6px">
+      <select id="policy"></select><select id="task"></select>
+    </div>
+    <input id="q" type="search" placeholder="Filter settings">
+  </header>
+  <div class="lists">
+    <div class="list" id="runs"><h2>Runs</h2></div>
+    <div class="list" id="eps"><h2><span id="epsTitle">Episodes</span><span class="filters" id="epFilter"><button data-f="all" class="on">all</button><button data-f="success">success</button><button data-f="failed">failed</button></span></h2></div>
+  </div>
+</aside>
+<main>
+<div id="content">
+  <div id="head"><h2 id="title">Select a run and an episode</h2><div id="meta"></div></div>
+  <video id="video" muted playsinline preload="auto"></video>
+  <div id="ctl">
+    <button id="play" title="Play / pause (space)">▶</button>
+    <button id="prev" title="Previous step (←)">‹</button>
+    <button id="next" title="Next step (→)">›</button>
+    <input id="slider" type="range" min="0" max="0" value="0" step="1">
+    <select id="rate" title="Playback speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+    <span id="stepLabel"></span>
+  </div>
+  <div class="note" id="sync"></div>
+  <div class="charts" id="charts"></div>
+</div>
+<nav id="panels"><h3>Plots <span><button id="pAll">all</button><button id="pNone">none</button></span></h3><div id="panelList" class="note">Open an episode to list its plots.</div></nav>
+</main>
+<script>
+// Policy actions (the slider) vs simulation steps of the eval (cost_step, incl. the scripted pre-move).
+function stepsLabel(e, long) {
+  if (e.actions == null) return `${e.cost_step ?? '?'} sim steps` + (long ? ' incl. pre-move' : '');
+  const pre = e.cost_step != null ? e.cost_step - e.actions : null;
+  return long ? `${e.actions} actions · ${e.cost_step ?? '?'} sim steps incl. ${pre ?? '?'} pre-move`
+              : `${e.actions} actions · ${e.cost_step ?? '?'} sim steps`;
+}
+
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(await r.text()); return r.json(); };
+const FPS = 10;
+const probe = document.createElement('span'); probe.style.display = 'none'; document.body.appendChild(probe);
+function cssColor(v) { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }
+let opt = {log: false, noChange: false};
+
+let runs = [], run = null, eps = [], epFilter = 'all', ep = null, data = null, step = 0, charts = [];
+
+// ---------- run and episode lists ----------
+function fillSelect(sel, values, keep) {
+  sel.innerHTML = values.map(v => `<option>${esc(v)}</option>`).join('');
+  if (keep && values.includes(keep)) sel.value = keep;
+}
+function renderRuns() {
+  const pol = $('policy').value, task = $('task').value, q = $('q').value.toLowerCase();
+  const list = runs.filter(r => r.policy === pol && r.task === task && (!q || r.setting.toLowerCase().includes(q)));
+  const box = $('runs');
+  box.innerHTML = `<h2>Runs <span class="sub">${list.length}</span></h2>` + list.map(r => {
+    const rate = r.episodes ? Math.round(100 * r.success / r.episodes) : 0;
+    return `<div class="item${run && run.path === r.path ? ' sel' : ''}" data-p="${esc(r.path)}"><div><div class="name">${esc(r.setting)}</div><div class="sub">${esc(r.deploy)} · ${esc(r.date)}</div></div><div class="rate">${r.success}/${r.episodes}<div class="sub">${rate}%</div></div></div>`;
+  }).join('');
+}
+function renderEps() {
+  const list = eps.filter(e => epFilter === 'all' || e.result === epFilter);
+  $('epsTitle').textContent = `Episodes ${list.length}`;
+  const box = $('eps'), h = box.querySelector('h2');
+  box.innerHTML = ''; box.appendChild(h);
+  box.insertAdjacentHTML('beforeend', list.map(e => {
+    const why = e.early_stop ? Object.keys(e.info).filter(k => k !== 'early_stop' && typeof e.info[k] === 'number' && !['can_size','over_rotate'].includes(k)).map(k => `${k} ${(+e.info[k]).toPrecision(3)}`).join(', ') : '';
+    return `<div class="item${ep === e.ep ? ' sel' : ''}" data-e="${esc(e.ep)}"><div><span class="name">${esc(e.seed)}</span> <span class="${esc(e.result)}">${esc(e.result)}</span>${e.early_stop ? ' <span class="tag" style="background:var(--warn);color:#000">early stop</span>' : ''}<div class="sub">${stepsLabel(e)}${why ? ' · ' + esc(why) : ''}${e.debug ? '' : ' · video only'}</div></div></div>`;
+  }).join(''));
+}
+async function loadRuns(keepHash) {
+  runs = await api('api/runs');
+  const pols = [...new Set(runs.map(r => r.policy))];
+  fillSelect($('policy'), pols, $('policy').value || 'cosmos3');
+  if (!$('policy').value) $('policy').value = pols[0];
+  fillTasks();
+  if (keepHash) fromHash();
+}
+function fillTasks() {
+  const tasks = [...new Set(runs.filter(r => r.policy === $('policy').value).map(r => r.task))];
+  fillSelect($('task'), tasks, $('task').value);
+  renderRuns();
+}
+async function selectRun(path, epName, atStep) {
+  run = runs.find(r => r.path === path); if (!run) return;
+  $('policy').value = run.policy; fillTasks(); $('task').value = run.task; renderRuns();
+  eps = await api('api/episodes?run=' + encodeURIComponent(path));
+  ep = null; renderEps();
+  const first = epName && eps.find(e => e.ep === epName) ? epName : (eps[0] && eps[0].ep);
+  if (first) selectEp(first, first === epName ? atStep : undefined);
+}
+async function selectEp(name, atStep) {
+  ep = name; renderEps();
+  const sel = $('eps').querySelector('.item.sel'); if (sel) sel.scrollIntoView({block: 'nearest'});
+  location.hash = 'run=' + encodeURIComponent(run.path) + '&ep=' + encodeURIComponent(name);
+  data = await api(`api/episode?run=${encodeURIComponent(run.path)}&ep=${encodeURIComponent(name)}`);
+  showEpisode();
+  if (atStep != null) setStep(+atStep);
+}
+function fromHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  opt.log = h.get('log') === '1'; opt.noChange = h.get('nc') === '1'; if (h.get('ov')) ov3 = h.get('ov');
+  if (h.get('run')) selectRun(h.get('run'), h.get('ep'), h.get('step'));
+}
+
+// ---------- step <-> video time ----------
+// frame f of the video is written after executed step frame_steps[f]
+function stepsList() { return data && data.steps ? data.steps : null; }
+function frameOfStep(s) {
+  const fs = data && data.frame_steps;
+  if (!fs || !fs.length) return Math.floor(s / (data ? data.video_frequency : 2));
+  let lo = 0, hi = fs.length - 1, f = 0;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (fs[m] <= s) { f = m; lo = m + 1; } else hi = m - 1; }
+  return f;
+}
+function stepOfFrame(f) {
+  const fs = data && data.frame_steps;
+  if (!fs || !fs.length) return f * (data ? data.video_frequency : 2);
+  return fs[Math.max(0, Math.min(fs.length - 1, f))];
+}
+function maxStep() {
+  const st = stepsList(); if (st) return st[st.length - 1];
+  const v = $('video'); return v.duration ? Math.floor(v.duration * FPS) * (data ? data.video_frequency : 2) : 0;
+}
+function setStep(s, fromVideo) {
+  step = Math.max(0, Math.min(maxStep(), Math.round(s)));
+  $('slider').value = step;
+  const f = frameOfStep(step);
+  const vfr = $('video').duration ? Math.round($('video').duration * FPS) : null;
+  $('stepLabel').textContent = `step ${step} / ${maxStep()} · frame ${f}${vfr ? ' / ' + vfr : ''}`;
+  if (!fromVideo) { const v = $('video'); if (v.readyState >= 1) v.currentTime = (f + 0.5) / FPS; }
+  for (const c of charts) c.draw();
+}
+let raf = null;
+function followVideo() {
+  const v = $('video');
+  const f = Math.floor(v.currentTime * FPS);
+  const s = stepOfFrame(f);
+  if (s !== step) setStep(s, true);
+  if (!v.paused && !v.ended) raf = requestAnimationFrame(followVideo); else { raf = null; $('play').textContent = '▶'; }
+}
+
+// ---------- charts ----------
+const PALETTE = ['#0a5cff', '#e6261f', '#00a05a', '#e69500', '#8a3ffc', '#00a3bf', '#d02670', '#6f6f6f', '#3d7a00'];
+function ramp(i, n) { // offset colours: near = dark blue, far = yellow-green
+  const t = n > 1 ? i / (n - 1) : 0;
+  const stops = [[40, 30, 120], [30, 110, 160], [40, 170, 120], [190, 210, 40]];
+  const x = t * (stops.length - 1), k = Math.min(stops.length - 2, Math.floor(x)), u = x - k;
+  const c = stops[k].map((v, j) => Math.round(v + (stops[k + 1][j] - v) * u));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+// series: {name, color, x[], y[], dash, points, hidden}; opts: {hlines:[{y,label}], vticks:[], valueAt:'step'|'last'}
+function Chart(box, title, series, opts = {}) {
+  const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = title;
+  wrap.innerHTML = `<div class="top"><h3>${esc(title)}</h3><div class="legend"></div></div>${opts.extra || ''}<canvas></canvas>${opts.note ? `<div class="note">${esc(opts.note)}</div>` : ''}`;
+  box.appendChild(wrap);
+  const cv = wrap.querySelector('canvas'), leg = wrap.querySelector('.legend');
+  if (opts.height) cv.style.height = opts.height + 'px';
+  const pad = {l: 46, r: 8, t: 6, b: 18};
+  let W = 0, H = 0, x0 = 0, x1 = 1, y0 = 0, y1 = 1;
+  const xs = opts.xmax !== undefined ? [0, opts.xmax] : null;
+  function bounds() {
+    let lo = Infinity, hi = -Infinity, xl = Infinity, xh = -Infinity;
+    for (const s of series) { if (s.hidden || (s.baseline && !opt.noChange)) continue; s.x.forEach((x, i) => { const y = s.y[i]; if (y == null) return; const ty = T(y); lo = Math.min(lo, ty); hi = Math.max(hi, ty); xl = Math.min(xl, x); xh = Math.max(xh, x); }); }
+    for (const h of opts.hlines || []) { lo = Math.min(lo, h.y); hi = Math.max(hi, h.y); }
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-9) { hi += 0.5; lo -= 0.5; }
+    const m = (hi - lo) * 0.06; y0 = opts.ymin0 && !L() ? Math.min(0, lo) : lo - m; y1 = hi + m;
+    [x0, x1] = xs || [isFinite(xl) ? xl : 0, isFinite(xh) ? xh : 1];
+    if (x1 <= x0) x1 = x0 + 1;
+  }
+  const X = x => pad.l + (x - x0) / (x1 - x0) * (W - pad.l - pad.r);
+  const L = () => opts.logOk && opt.log;
+  const T = y => L() ? Math.log10(Math.max(y, 1e-6)) : y;
+  const Y = y => pad.t + (1 - (T(y) - y0) / (y1 - y0)) * (H - pad.t - pad.b);
+  function valueAt(s) { // value at the current step: exact match, else the last point before it
+    let best = null;
+    for (let i = 0; i < s.x.length; i++) { if (s.x[i] <= step && s.y[i] != null) best = i; else if (s.x[i] > step) break; }
+    return best;
+  }
+  function draw() {
+    const dpr = devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight;
+    if (!W) return;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    bounds();
+    const ink = cssColor('--mute'), line = cssColor('--line'), fg = cssColor('--ink'), bg = cssColor('--bg');
+    g.font = '11px system-ui'; g.fillStyle = ink; g.strokeStyle = line; g.lineWidth = 1;
+    for (let k = 0; k <= 4; k++) { const ty = y0 + (y1 - y0) * k / 4, y = L() ? 10 ** ty : ty, py = Y(y); g.beginPath(); g.moveTo(pad.l, py); g.lineTo(W - pad.r, py); g.stroke(); g.fillText((+y.toPrecision(3)).toString(), 2, py + 4); }
+    const xt = Math.max(1, Math.round((x1 - x0) / 8 / 10) * 10 || 1);
+    for (let x = Math.ceil(x0 / xt) * xt; x <= x1; x += xt) g.fillText(String(x), X(x) - 8, H - 4);
+    for (const t of opts.vticks || []) { g.strokeStyle = line; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(X(t), pad.t); g.lineTo(X(t), H - pad.b); g.stroke(); g.setLineDash([]); }
+    for (const h of opts.hlines || []) { g.strokeStyle = '#e69500'; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(pad.l, Y(h.y)); g.lineTo(W - pad.r, Y(h.y)); g.stroke(); g.setLineDash([]); g.fillStyle = '#e69500'; g.fillText(h.label, W - pad.r - g.measureText(h.label).width - 2, Y(h.y) - 3); }
+    for (const s of series) {
+      if (s.hidden || (s.baseline && !opt.noChange)) continue;
+      g.strokeStyle = s.color; g.fillStyle = s.color; g.lineWidth = s.width || 1.5; g.setLineDash(s.dash ? [4, 3] : []);
+      g.beginPath(); let pen = false;
+      s.x.forEach((x, i) => { const y = s.y[i]; if (y == null) { pen = false; return; } if (pen) g.lineTo(X(x), Y(y)); else { g.moveTo(X(x), Y(y)); pen = true; } });
+      g.stroke(); g.setLineDash([]);
+      if (s.points) s.x.forEach((x, i) => { if (s.y[i] != null) { g.beginPath(); g.arc(X(x), Y(s.y[i]), 1.8, 0, 7); g.fill(); } });
+      const i = valueAt(s);
+      if (i != null) { g.beginPath(); g.arc(X(s.x[i]), Y(s.y[i]), 4, 0, 7); g.fill(); g.strokeStyle = bg; g.lineWidth = 1.5; g.stroke(); }
+    }
+    g.strokeStyle = fg; g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(step), pad.t); g.lineTo(X(step), H - pad.b); g.stroke();
+    leg.innerHTML = series.map((s, k) => { if (s.baseline) return ''; const i = valueAt(s); const v = i != null ? (+s.y[i]).toPrecision(3) : '–'; return `<span data-k="${k}" class="${s.hidden ? 'off' : ''}"><i style="background:${s.color}"></i>${esc(s.name)} ${s.legendValue === false ? '' : v}</span>`; }).join('');
+  }
+  leg.addEventListener('click', e => { const sp = e.target.closest('span'); if (!sp) return; const s = series[+sp.dataset.k]; s.hidden = !s.hidden; draw(); });
+  let drag = false;
+  const seek = e => { const r = cv.getBoundingClientRect(); const x = x0 + (e.clientX - r.left - pad.l) / (r.width - pad.l - pad.r) * (x1 - x0); pause(); setStep(x); };
+  cv.addEventListener('pointerdown', e => { drag = true; cv.setPointerCapture(e.pointerId); seek(e); });
+  cv.addEventListener('pointermove', e => { if (drag) seek(e); });
+  cv.addEventListener('pointerup', () => { drag = false; });
+  const c = {draw, series, wrap}; return c;
+}
+
+// the latest inference at or before the current step: error per offset
+function InferenceChart(box, t) {
+  const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = 'Latest inference';
+  wrap.innerHTML = `<div class="top"><h3>Latest inference</h3><div class="legend"></div></div><canvas style="height:170px"></canvas><div class="note">Error per offset of the prediction made at the last inference ≤ current step (solid: reached, faded: still in the future). Red dashed (with "no change" on): MSE(obs[s], obs[s+k]), the error of predicting no change.</div>`;
+  box.appendChild(wrap);
+  const cv = wrap.querySelector('canvas'), leg = wrap.querySelector('.legend');
+  const byInf = new Map();
+  t.offsets.forEach((o, k) => {
+    for (const [tt, e, s] of t.pred_error[k]) { if (!byInf.has(s)) byInf.set(s, {}); (byInf.get(s).p ??= {})[o] = e; }
+    for (const [tt, e, s] of t.no_change_error[k]) { if (!byInf.has(s)) byInf.set(s, {}); (byInf.get(s).n ??= {})[o] = e; }
+  });
+  let ymax = 0, ymin = Infinity; for (const v of byInf.values()) for (const d of [v.p || {}, v.n || {}]) for (const e of Object.values(d)) { ymax = Math.max(ymax, e); if (e > 0) ymin = Math.min(ymin, e); }
+  function draw() {
+    const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+    cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    let s = null; for (const st of t.inference_steps) if (st <= step) s = st;
+    if (s == null) { leg.textContent = 'no inference yet'; return; }
+    const v = byInf.get(s) || {}, offs = t.offsets, pad = {l: 40, r: 8, t: 6, b: 18};
+    const lg = opt.log, lo = lg ? Math.log10(Math.max(ymin, 1e-6)) - 0.1 : 0, hi = lg ? Math.log10(ymax || 1) + 0.05 : (ymax || 1);
+    const T = y => lg ? Math.log10(Math.max(y, 1e-6)) : y;
+    const X = i => pad.l + (i + 0.5) / offs.length * (W - pad.l - pad.r), Y = y => pad.t + (1 - (T(y) - lo) / (hi - lo)) * (H - pad.t - pad.b);
+    g.font = '11px system-ui'; g.fillStyle = cssColor('--mute'); g.strokeStyle = cssColor('--line');
+    for (let k = 0; k <= 4; k++) { const ty = lo + (hi - lo) * k / 4, y = lg ? 10 ** ty : ty; g.beginPath(); g.moveTo(pad.l, Y(y)); g.lineTo(W - pad.r, Y(y)); g.stroke(); g.fillText((+y.toPrecision(2)).toString(), 2, Y(y) + 4); }
+    const bw = Math.max(2, (W - pad.l - pad.r) / offs.length * 0.6);
+    offs.forEach((o, i) => {
+      const reached = s + o <= step;
+      if (i % Math.ceil(offs.length / 16) === 0) { g.fillStyle = cssColor('--mute'); g.fillText('+' + o, X(i) - 8, H - 4); }
+      const p = v.p && v.p[o];
+      if (p != null) { g.globalAlpha = reached ? 1 : 0.3; g.fillStyle = ramp(i, offs.length); const yb = lg ? H - pad.b : Y(0); g.fillRect(X(i) - bw / 2, Y(p), bw, yb - Y(p)); g.globalAlpha = 1; }
+    });
+    if (!opt.noChange) { leg.innerHTML = `inference at step <b>${s}</b> · ${offs.filter(o => s + o <= step).length}/${offs.length} offsets reached`; return; }
+    g.strokeStyle = '#e6261f'; g.setLineDash([4, 3]); g.lineWidth = 1.5; g.beginPath(); let pen = false;
+    offs.forEach((o, i) => { const n = v.n && v.n[o]; if (n == null) { pen = false; return; } if (pen) g.lineTo(X(i), Y(n)); else { g.moveTo(X(i), Y(n)); pen = true; } }); g.stroke(); g.setLineDash([]);
+    const reached = offs.filter(o => s + o <= step).length;
+    leg.innerHTML = `inference at step <b>${s}</b> · ${reached}/${offs.length} offsets reached`;
+  }
+  return {draw};
+}
+
+function showEpisode() {
+  const v = $('video'); pause();
+  v.src = data.video ? 'files/' + data.video.split('/').map(encodeURIComponent).join('/') : '';
+  v.playbackRate = +$('rate').value;
+  const e = eps.find(x => x.ep === data.ep) || {};
+  $('title').innerHTML = `${esc(run.task)} · seed ${esc(e.seed)} · <span class="${esc(e.result)}">${esc(e.result)}</span>`;
+  $('meta').textContent = `${run.setting} · ${run.date} · ${stepsLabel(e, true)}` + (e.early_stop ? ' · early stop: ' + Object.entries(e.info).filter(([k]) => k !== 'early_stop').map(([k, x]) => `${k}=${typeof x === 'number' ? x.toPrecision(3) : x}`).join(', ') : '');
+  const box = $('charts'); box.innerHTML = ''; charts = [];
+  const st = stepsList();
+  $('slider').max = st ? st[st.length - 1] : 0;
+  $('sync').textContent = data.frame_steps ? `Video: one frame every ${data.video_frequency} executed steps (${data.frame_steps.length} frames); the slider moves by step, the video shows the latest frame.` : (data.steps ? '' : 'No debug records for this run: video only.');
+  const N = st ? st[st.length - 1] : undefined;
+  if (data.geom && st) charts.push(ThreeDView(box, data.geom));
+  const t = data.tactile;
+  if (t) {
+    const n = t.offsets.length;
+    const ser = t.offsets.map((o, k) => ({name: '+' + o, color: ramp(k, n), x: t.pred_error[k].map(p => p[0]), y: t.pred_error[k].map(p => p[1]), points: true}));
+    const base = t.offsets.map((o, k) => ({name: 'no change +' + o, color: ramp(k, n), x: t.no_change_error[k].map(p => p[0]), y: t.no_change_error[k].map(p => p[1]), dash: true, baseline: true}));
+    const row = document.createElement('div'); row.className = 'row2'; box.appendChild(row);
+    charts.push(Chart(row, 'Tactile prediction error: MSE(pred(t − k → t), obs(t))', [...ser, ...base], {xmax: N, vticks: t.inference_steps, height: 220, ymin0: true, logOk: true,
+      extra: `<div><label class="chk"><input type="checkbox" class="optLog"${opt.log ? ' checked' : ''}> log scale</label> <label class="chk"><input type="checkbox" class="optNc"${opt.noChange ? ' checked' : ''}> "no change" baseline (dashed)</label></div>`,
+      note: `x = step t of the observation, one line per offset k (${t.offsets_source}). Dotted verticals: inferences. Click a legend entry to hide or show an offset. "no change": MSE(obs[t − k], obs[t]), the error of predicting that the touch stays as it is.`}));
+    charts.push(InferenceChart(row, t));
+    const lat = document.createElement('div'); box.appendChild(lat);
+    loadLatents(lat, ++loadToken).catch(err => { lat.textContent = 'Latents could not be loaded: ' + err.message; });
+  }
+  const f = data.fields || {};
+  const add = (title, list, opts = {}) => { if (list.length) charts.push(Chart(box, title, list, {xmax: N, ...opts})); };
+  const S = (name, y, k, extra = {}) => ({name, color: PALETTE[k % PALETTE.length], x: st, y, ...extra});
+  if (f.tactile_min_depth) add('Tactile min depth (gel penetration)', f.tactile_min_depth.map((y, k) => S(['left', 'right'][k] || 's' + k, y, k)), {hlines: [{y: 20, label: 'early stop < 20 (lift_can, put_bottle)'}]});
+  const grip = [];
+  if (f.action && f.action.length > 7) grip.push(S('action gripper', f.action[7], 0));
+  if (f.joint && f.joint.length > 8) { grip.push(S('finger 1', f.joint[7], 1)); grip.push(S('finger 2', f.joint[8], 2)); }
+  add('Gripper', grip);
+  const skip = new Set(['action', 'joint', 'ee', 'tactile_min_depth']);
+  const scalars = Object.keys(f).filter(k => !skip.has(k) && f[k].length === 1);
+  scalars.forEach((k, i) => add(k, [S(k, f[k][0], i)]));
+  const vecs = Object.keys(f).filter(k => !skip.has(k) && f[k].length > 1);
+  vecs.forEach((k, i) => add(k + (f[k].length === 7 ? ' (x, y, z)' : ''), f[k].slice(0, f[k].length === 7 ? 3 : f[k].length).map((y, j) => S(f[k].length === 7 ? 'xyz'[j] : String(j), y, j))));
+  if (f.action) add('Action, arm joints 1–7', f.action.slice(0, 7).map((y, j) => S('a' + (j + 1), y, j)));
+  if (f.joint) add('Joint state, arm joints 1–7', f.joint.slice(0, 7).map((y, j) => S('q' + (j + 1), y, j)));
+  if (f.ee) add('End effector position (x, y, z)', f.ee.slice(0, 3).map((y, j) => S('xyz'[j], y, j)));
+  if (data.png) box.insertAdjacentHTML('beforeend', `<div class="chart" data-key="Static tactile_error.png"><div class="top"><h3>Static tactile_error.png</h3></div><img id="png" src="files/${data.png.split('/').map(encodeURIComponent).join('/')}" alt="tactile error plot"></div>`);
+  box.querySelectorAll('.optLog').forEach(b => b.addEventListener('change', e => { opt.log = e.target.checked; charts.forEach(c => c.draw()); }));
+  box.querySelectorAll('.optNc').forEach(b => b.addEventListener('change', e => { opt.noChange = e.target.checked; charts.forEach(c => c.draw()); }));
+  buildPanels();
+  setStep(0);
+}
+
+// ---------- 3D view ----------
+// Camera and overlay choice survive switching episodes, so the same view can be compared across episodes.
+let cam3 = null, ov3 = '';
+const trajCache = new Map();
+function trajsOf(path) { if (!trajCache.has(path)) trajCache.set(path, api('api/trajs?run=' + encodeURIComponent(path))); return trajCache.get(path); }
+const VIEWS = {iso: [-0.6, 0.5], top: [0, Math.PI / 2 - 1e-4], side: [0, 0], front: [Math.PI / 2, 0]};
+function ThreeDView(box, G) {
+  const st = data.steps, n = G.tcp.length, KEY = '3D view: gripper path, arm, objects';
+  const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = KEY;
+  const others = runs.filter(r => r.policy === run.policy && r.task === run.task && r.path !== run.path);
+  const seed = (eps.find(x => x.ep === data.ep) || {}).seed;
+  wrap.innerHTML = `<div class="top"><h3>${KEY}</h3><div class="ctl3">
+    <label class="chk">colour <select class="c3col"><option value="time">by step</option><option value="speed">by speed</option></select></label>
+    <label class="chk"><input type="checkbox" class="c3fut" checked> future path</label>
+    <label class="chk"><input type="checkbox" class="c3arm" checked> arm</label>
+    <label class="chk"><input type="checkbox" class="c3obj" checked> objects</label>
+    <label class="chk"><input type="checkbox" class="c3chk"> chunk starts</label>
+    <span class="views">${Object.keys(VIEWS).map(v => `<button data-v="${v}">${v === 'iso' ? '3D' : v}</button>`).join('')}</span></div></div>
+    <div class="ctl3" style="margin:4px 0"><label class="chk">overlay <select class="c3ov" style="max-width:640px">
+      <option value="">none</option><option value="all:${esc(run.path)}">all episodes of this run (green success, red failed)</option>
+      ${others.map(r => `<option value="seed:${esc(r.path)}">seed ${esc(seed)} in ${esc(r.setting)} · ${esc(r.date)}${r.episodes ? ` (${r.success}/${r.episodes})` : ''}</option>`).join('')}
+      ${others.map(r => `<option value="all:${esc(r.path)}">all episodes of ${esc(r.setting)} · ${esc(r.date)}</option>`).join('')}
+    </select></label><span class="note c3ovinfo"></span></div>
+    <canvas class="c3"></canvas><div class="note c3info"></div>
+    <div class="note">Drag: rotate · shift-drag or right-drag: pan · wheel: zoom · click on the path: go to that step · double-click: fit. Path: gripper centre from Panda forward kinematics of the joint states (the flange matches the recorded ee). Objects: purple wireframe = bounding box (cylinder where round) of the USD asset at the current pose, dashed = path of its origin, axes x red, y green, z blue (4 cm); grey wireframes and small axes = constant poses from episode.json (start poses: axes only). Grid: 5 cm, z = 0. Overlays follow the slider by step.</div>`;
+  box.appendChild(wrap);
+  const cv = wrap.querySelector('canvas'), q = c => wrap.querySelector(c);
+  const ov = q('.c3ov'); if ([...ov.options].some(o => o.value === ov3)) ov.value = ov3; else ov3 = '';
+  const speed = G.tcp.map((p, i) => i ? 1000 * Math.hypot(p[0] - G.tcp[i - 1][0], p[1] - G.tcp[i - 1][1], p[2] - G.tcp[i - 1][2]) : 0);
+  const vmax = [...speed].sort((a, b) => a - b)[Math.floor(0.97 * (n - 1))] || 1;
+  const objs = Object.entries(G.objects), cons = Object.entries(G.constants);
+  const chunkIdx = new Set((data.chunk_steps || []).map(c => st.indexOf(c)).filter(i => i >= 0));
+  let overlay = null;
+  function fit() {
+    const pts = [...G.tcp, ...objs.flatMap(([, o]) => o.p), ...cons.map(([, c]) => c.p)];
+    const lo = [0, 1, 2].map(k => Math.min(...pts.map(p => p[k]))), hi = [0, 1, 2].map(k => Math.max(...pts.map(p => p[k])));
+    const keep = cam3 ? {yaw: cam3.yaw, pitch: cam3.pitch} : {yaw: VIEWS.iso[0], pitch: VIEWS.iso[1]};
+    cam3 = {...keep, c: lo.map((v, k) => (v + hi[k]) / 2), ext: Math.max(0.05, ...hi.map((v, k) => v - lo[k])), zoom: 1, px: 0, py: 0};
+  }
+  if (!cam3) fit();
+  function proj(p, W, H) {
+    const dx = p[0] - cam3.c[0], dy = p[1] - cam3.c[1], dz = p[2] - cam3.c[2];
+    const cy = Math.cos(cam3.yaw), sy = Math.sin(cam3.yaw), cp = Math.cos(cam3.pitch), sp = Math.sin(cam3.pitch);
+    const u = cy * dx + sy * dy, d = -sy * dx + cy * dy, v = dz * cp + d * sp;
+    const sc = 0.8 * Math.min(W, H) / cam3.ext * cam3.zoom;
+    return [W / 2 + u * sc + cam3.px, H / 2 - v * sc + cam3.py];
+  }
+  function cur() { let lo = 0, hi = n - 1, i = 0; while (lo <= hi) { const m = (lo + hi) >> 1; if (st[m] <= step) { i = m; lo = m + 1; } else hi = m - 1; } return i; }
+  function idxAt(steps) { let lo = 0, hi = steps.length - 1, i = 0; while (lo <= hi) { const m = (lo + hi) >> 1; if (steps[m] <= step) { i = m; lo = m + 1; } else hi = m - 1; } return i; }
+  async function loadOverlay() {
+    ov3 = ov.value; overlay = null; q('.c3ovinfo').textContent = '';
+    if (!ov3) return draw();
+    const [kind, path] = [ov3.slice(0, ov3.indexOf(':')), ov3.slice(ov3.indexOf(':') + 1)];
+    q('.c3ovinfo').textContent = 'loading…';
+    const all = await trajsOf(path);
+    if (ov.value !== ov3) return;
+    if (kind === 'all') { overlay = {kind, list: all.filter(e => !(path === run.path && e.ep === data.ep))}; q('.c3ovinfo').textContent = `${overlay.list.length} episodes`; }
+    else { const e = all.find(x => String(x.seed) === String(seed)); overlay = e ? {kind, list: [e]} : null;
+      q('.c3ovinfo').innerHTML = e ? `orange: seed ${esc(seed)} there, <span class="${esc(e.result)}">${esc(e.result)}</span>, ${e.steps[e.steps.length - 1] + 1} steps recorded` : `seed ${esc(seed)} has no debug records there`; }
+    draw();
+  }
+  ov.addEventListener('change', () => loadOverlay().catch(err => { q('.c3ovinfo').textContent = err.message; }));
+  function draw() {
+    if (wrap.classList.contains('hidden')) return;
+    const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (!W) return;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const P = p => proj(p, W, H), ink = cssColor('--ink'), mute = cssColor('--mute'), line = cssColor('--line');
+    const seg = (a, b) => { const [x1, y1] = P(a), [x2, y2] = P(b); g.moveTo(x1, y1); g.lineTo(x2, y2); };
+    const poly = pts => { g.beginPath(); pts.forEach((p, i) => { const [x, y] = P(p); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); };
+    const dot = (p, r, fill, stroke) => { const [x, y] = P(p); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = fill; g.fill(); if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); } };
+    const triad = (p, R, L, w) => { ['#e6261f', '#00a05a', '#0a5cff'].forEach((c, k) => { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); seg(p, [p[0] + L * R[k], p[1] + L * R[3 + k], p[2] + L * R[6 + k]]); g.stroke(); }); };
+    const shape = (S, p, R, alpha, col) => { // wire box or cylinder of an object in its frame
+      const tf = v => [p[0] + R[0] * v[0] + R[1] * v[1] + R[2] * v[2], p[1] + R[3] * v[0] + R[4] * v[1] + R[5] * v[2], p[2] + R[6] * v[0] + R[7] * v[1] + R[8] * v[2]];
+      g.globalAlpha = alpha; g.strokeStyle = col; g.lineWidth = 1.3; g.beginPath();
+      if (S.cyl == null) { const c = [0, 1, 2, 3, 4, 5, 6, 7].map(b => [b & 1 ? S.max[0] : S.min[0], b & 2 ? S.max[1] : S.min[1], b & 4 ? S.max[2] : S.min[2]].map(Number));
+        [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]].forEach(([a, b]) => seg(tf(c[a]), tf(c[b]))); }
+      else { const a = S.cyl, [u, w] = [0, 1, 2].filter(k => k !== a), ru = (S.max[u] - S.min[u]) / 2, rw = (S.max[w] - S.min[w]) / 2, cu = (S.max[u] + S.min[u]) / 2, cw = (S.max[w] + S.min[w]) / 2;
+        const pt = (h, t) => { const v = [0, 0, 0]; v[a] = h; v[u] = cu + ru * Math.cos(t); v[w] = cw + rw * Math.sin(t); return tf(v); };
+        for (const h of [S.min[a], S.max[a]]) for (let k = 0; k < 24; k++) seg(pt(h, k / 24 * 2 * Math.PI), pt(h, (k + 1) / 24 * 2 * Math.PI));
+        for (let k = 0; k < 8; k++) seg(pt(S.min[a], k / 8 * 2 * Math.PI), pt(S.max[a], k / 8 * 2 * Math.PI)); }
+      g.stroke(); g.globalAlpha = 1; };
+    // grid on the table plane around the workspace
+    const gc = cam3.c, half = Math.ceil(cam3.ext / 0.05 / 1.2) * 0.05 + 0.05;
+    g.strokeStyle = line; g.lineWidth = 1; g.beginPath();
+    for (let o = -half; o <= half + 1e-9; o += 0.05) { const x = Math.round((gc[0] + o) * 20) / 20, y = Math.round((gc[1] + o) * 20) / 20;
+      seg([x, gc[1] - half, 0], [x, gc[1] + half, 0]); seg([gc[0] - half, y, 0], [gc[0] + half, y, 0]); }
+    g.stroke();
+    // world axes at the grid corner
+    const o0 = [Math.round((gc[0] - half) * 20) / 20, Math.round((gc[1] - half) * 20) / 20, 0];
+    triad(o0, [1, 0, 0, 0, 1, 0, 0, 0, 1], 0.05, 2);
+    g.fillStyle = mute; g.font = '11px system-ui'; ['x', 'y', 'z'].forEach((l, k) => { const e = [...o0]; e[k] += 0.058; const [x, y] = P(e); g.fillText(l, x, y); });
+    const i = cur();
+    // overlays
+    if (overlay) for (const e of overlay.list) {
+      const col = overlay.kind === 'seed' ? '#e69500' : (e.result === 'success' ? '#00a05a' : '#e6261f');
+      g.globalAlpha = overlay.kind === 'seed' ? 0.9 : 0.25; g.strokeStyle = col; g.lineWidth = overlay.kind === 'seed' ? 2 : 1; poly(e.tcp);
+      if (overlay.kind === 'seed') for (const p of Object.values(e.objects)) { g.setLineDash([4, 3]); g.lineWidth = 1.2; poly(p); g.setLineDash([]); }
+      g.globalAlpha = 1; const j = idxAt(e.steps); dot(e.tcp[j], overlay.kind === 'seed' ? 5 : 2.5, col, overlay.kind === 'seed' ? ink : null);
+    }
+    // objects
+    if (q('.c3obj').checked) {
+      for (const [k, c] of cons) { if (c.shape && !/start/.test(k)) shape(c.shape, c.p, c.rot, 0.35, mute); triad(c.p, c.rot, 0.02, 1.5); const [x, y] = P(c.p); g.fillStyle = mute; g.font = '11px system-ui'; g.fillText(k.replace(/_pose$/, ''), x + 4, y - 4); }
+      for (const [, o] of objs) { g.strokeStyle = mute; g.lineWidth = 1.2; g.setLineDash([4, 3]); poly(o.p); g.setLineDash([]); if (o.shape) shape(o.shape, o.p[i], o.rot[i], 0.9, '#8a3ffc'); triad(o.p[i], o.rot[i], 0.04, 2.5); dot(o.p[i], 3, ink); }
+    }
+    // gripper-centre path, coloured by step or speed; future faded or hidden
+    const fut = q('.c3fut').checked, bySpeed = q('.c3col').value === 'speed';
+    g.lineWidth = 2.2;
+    for (let k = 1; k < n; k++) {
+      if (k > i && !fut) break;
+      g.globalAlpha = k > i ? 0.18 : 1;
+      g.strokeStyle = bySpeed ? ramp(Math.min(speed[k] / vmax, 1) * 99, 100) : ramp(k, n);
+      g.beginPath(); seg(G.tcp[k - 1], G.tcp[k]); g.stroke();
+    }
+    g.globalAlpha = 1;
+    if (q('.c3chk').checked) for (const k of chunkIdx) if (k <= i || fut) { g.globalAlpha = k > i ? 0.3 : 1; dot(G.tcp[k], 2.5, cssColor('--bg'), ink); }
+    g.globalAlpha = 1;
+    // arm and gripper at the current step
+    if (q('.c3arm').checked) {
+      const L = G.links[i], pts = [[0, 0, 0]]; for (let k = 0; k < L.length; k += 3) pts.push([L[k], L[k + 1], L[k + 2]]);
+      g.strokeStyle = mute; g.lineWidth = 5; g.lineCap = 'round'; g.globalAlpha = 0.55; poly(pts); g.globalAlpha = 1; g.lineCap = 'butt';
+      pts.forEach(p => dot(p, 2.5, mute));
+      const c = G.tcp[i], R = G.tcp_rot[i], ax = k => [R[k], R[3 + k], R[6 + k]], y = ax(1), z = ax(2);
+      const at = (s1, sy, sz) => [c[0] + sy * y[0] + sz * z[0], c[1] + sy * y[1] + sz * z[1], c[2] + sy * y[2] + sz * z[2]];
+      const w = G.fingers ? G.fingers[i] : [0.02, 0.02];
+      g.strokeStyle = ink; g.lineWidth = 2.5; g.beginPath();
+      seg(pts[pts.length - 1], at(0, 0, -0.045)); seg(at(0, w[0] + 0.008, -0.045), at(0, -(w[1] + 0.008), -0.045));
+      seg(at(0, w[0], -0.045), at(0, w[0], 0.008)); seg(at(0, -w[1], -0.045), at(0, -w[1], 0.008)); g.stroke();
+    }
+    dot(G.tcp[i], 5, cssColor('--acc'), cssColor('--bg'));
+    // info line
+    const objTxt = objs.map(([k, o]) => `${k.replace(/_pose$/, '')} (${o.p[i].map(v => (1000 * v).toFixed(0)).join(', ')}) mm, ${(1000 * Math.hypot(...o.p[i].map((v, j) => v - G.tcp[i][j]))).toFixed(0)} mm from gripper`).join(' · ');
+    q('.c3info').innerHTML = `step ${st[i]} · gripper centre (${G.tcp[i].map(v => (1000 * v).toFixed(1)).join(', ')}) mm · speed ${speed[i].toFixed(2)} mm/step` +
+      (G.fingers ? ` · fingers ${(1000 * (G.fingers[i][0] + G.fingers[i][1])).toFixed(1)} mm apart` : '') + (objTxt ? ' · ' + objTxt : '') +
+      (bySpeed ? ` · colour: 0 → ${vmax.toFixed(2)} mm/step (97th percentile), dark → light` : ' · colour: first → last step, dark → light');
+  }
+  // interaction
+  let drag = null;
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.shiftKey || e.button === 2}; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; });
+  cv.addEventListener('pointermove', e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.pan) { cam3.px += dx; cam3.py += dy; } else { cam3.yaw -= dx * 0.01; cam3.pitch = Math.max(-Math.PI / 2 + 1e-4, Math.min(Math.PI / 2 - 1e-4, cam3.pitch + dy * 0.01)); }
+    draw(); });
+  cv.addEventListener('pointerup', e => { cv.style.cursor = 'grab'; const d = drag; drag = null; if (!d || Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > 4) return;
+    const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top; let best = -1, bd = 12;
+    const lim = q('.c3fut').checked ? n : cur() + 1;
+    for (let k = 0; k < lim; k++) { const [x, y] = proj(G.tcp[k], cv.clientWidth, cv.clientHeight), dd = Math.hypot(x - mx, y - my); if (dd < bd) { bd = dd; best = k; } }
+    if (best >= 0) { pause(); setStep(st[best]); } });
+  cv.addEventListener('wheel', e => { e.preventDefault(); cam3.zoom *= Math.exp(-e.deltaY * 0.0015); draw(); }, {passive: false});
+  cv.addEventListener('dblclick', () => { fit(); draw(); });
+  wrap.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => { [cam3.yaw, cam3.pitch] = VIEWS[b.dataset.v]; draw(); }));
+  wrap.querySelectorAll('.c3col,.c3fut,.c3arm,.c3obj,.c3chk').forEach(el => el.addEventListener('change', draw));
+  if (ov3) loadOverlay().catch(() => {});
+  return {draw};
+}
+
+// ---------- tactile latents ----------
+const F16 = (() => { const t = new Float32Array(65536); for (let h = 0; h < 65536; h++) { const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, f = h & 1023; t[h] = e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024); } return t; })();
+function f16(b64) { const bin = atob(b64), u = new Uint16Array(bin.length / 2); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); const out = new Float32Array(u.length); for (let i = 0; i < u.length; i++) out[i] = F16[u[i]]; return out; }
+function diverge(v) { // -1..1 -> blue, white, red
+  const t = Math.max(-1, Math.min(1, v)), a = Math.abs(t);
+  const c = t < 0 ? [33, 102, 172] : [178, 24, 43];
+  return [247 + (c[0] - 247) * a, 247 + (c[1] - 247) * a, 247 + (c[2] - 247) * a];
+}
+function LatentView(box, L) {
+  const S = L.sensors, D = L.dims, K = L.offsets.length, I = L.inference_steps.length, T = L.obs_steps.length;
+  const obs = f16(L.obs), pred = f16(L.pred);
+  const obsAt = new Map(L.obs_steps.map((s, i) => [s, i]));
+  const ov = (i, k) => obs.subarray((i * S + k) * D, (i * S + k + 1) * D);
+  const pv = (i, j, k) => pred.subarray(((i * (K + 1) + j) * S + k) * D, ((i * (K + 1) + j) * S + k + 1) * D);
+  const vmax = L.value_range[0].map((lo, k) => Math.max(Math.abs(lo), Math.abs(L.value_range[1][k])));
+  const cols = 32, rows = Math.ceil(D / cols);
+  const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = 'Tactile latents at the current step';
+  const names = ['obs(s): at the inference', 'obs(t): observed now', 'pred(s → t)', 'pred − obs(t): error', 'obs(t) − obs(s): real change'];
+  wrap.innerHTML = `<div class="top"><h3>Tactile latents at the current step</h3><label class="chk">prediction <select id="latSel"><option value="auto">latest inference that reached t</option>${L.offsets.map(o => `<option value="${o}">made ${o} steps before (+${o})</option>`).join('')}</select></label></div>
+  <div class="lat"><div><div class="note" id="latInfo"></div><div class="heat">${[...Array(S)].map((_, k) => `<span class="h"></span>${names.map(n => `<span class="h">${n}</span>`).join('')}<span class="h">${['left', 'right'][k] || 's' + k}</span>${names.map(() => `<canvas width="${cols}" height="${rows}"></canvas>`).join('')}<span></span>${names.map(() => '<span class="v"></span>').join('')}`).join('')}</div>
+  <div class="cbar"><span>values ±${vmax.map(v => v.toFixed(1)).join(' / ')}, differences ±${L.diff_max.map(v => v.toFixed(1)).join(' / ')}</span><i></i></div>
+  <div class="note">${D} latent dims per sensor as a ${rows} × ${cols} grid, ordered by their variance over this episode (most varying top left); the order has no spatial meaning. Differences use their own scale (99th percentile of |pred − obs| in the episode).</div></div>
+  <div><canvas id="pca" style="height:300px"></canvas><div class="note">PCA of the observed latents of this episode (both sensors, ${(100 * (L.pca.explained[0] + L.pca.explained[1])).toFixed(0)}% of their variance). Grey: observed trajectory, black dot: now. Coloured: the ${K} predictions of the selected inference (enlarged: the one shown on the left) (ring: its reconstruction of obs(s)), blue: what was observed at those steps.</div></div></div>`;
+  box.appendChild(wrap);
+  const cvs = [...wrap.querySelectorAll('.heat canvas')], vals = [...wrap.querySelectorAll('.heat .v')];
+  const sel = wrap.querySelector('#latSel'), info = wrap.querySelector('#latInfo'), pc = wrap.querySelector('#pca');
+  sel.addEventListener('change', () => draw());
+  function pick() { // inference i and offset index j whose target is the latest at or before the current step
+    const fixed = sel.value === 'auto' ? null : +sel.value;
+    let best = null;
+    L.inference_steps.forEach((s, i) => {
+      if (s > step) return;
+      L.offsets.forEach((o, j) => {
+        if (fixed !== null && o !== fixed) return;
+        const tt = s + o; if (tt > step || !obsAt.has(tt)) return;
+        if (!best || tt > best.t || (tt === best.t && s > best.s)) best = {i, j, s, t: tt, o};
+      });
+    });
+    return best;
+  }
+  function paint(cv, vec, ord, scale) {
+    const g = cv.getContext('2d'), img = g.createImageData(cols, rows);
+    for (let n = 0; n < cols * rows; n++) { const d = ord[n]; const c = d === undefined ? [128, 128, 128] : diverge(vec[d] / scale); img.data.set([c[0], c[1], c[2], 255], 4 * n); }
+    g.putImageData(img, 0, 0);
+  }
+  const mse = (a, b) => { let x = 0; for (let d = 0; d < a.length; d++) x += (a[d] - b[d]) ** 2; return x / a.length; };
+  function draw() {
+    const b = pick();
+    if (!b) { info.textContent = 'No prediction has reached the current step yet.'; cvs.forEach(c => c.getContext('2d').clearRect(0, 0, cols, rows)); vals.forEach(v => v.textContent = ''); drawPca(null); return; }
+    info.innerHTML = `inference at step <b>${b.s}</b>, prediction +${b.o} for step <b>${b.t}</b>${b.t !== step ? ` (no prediction targets step ${step} itself; this is the latest that did)` : ''}`;
+    const is = obsAt.get(b.s), it = obsAt.get(b.t);
+    for (let k = 0; k < S; k++) {
+      const os = ov(is, k), ot = ov(it, k), p = pv(b.i, b.j + 1, k);
+      const err = p.map((x, d) => x - ot[d]), chg = ot.map((x, d) => x - os[d]);
+      const c = cvs.slice(5 * k, 5 * k + 5), v = vals.slice(5 * k, 5 * k + 5), ord = L.order[k];
+      paint(c[0], os, ord, vmax[k]); paint(c[1], ot, ord, vmax[k]); paint(c[2], p, ord, vmax[k]);
+      paint(c[3], err, ord, L.diff_max[k]); paint(c[4], chg, ord, L.diff_max[k]);
+      v[0].textContent = ''; v[1].textContent = ''; v[2].textContent = '';
+      v[3].textContent = 'MSE ' + mse(p, ot).toPrecision(3); v[4].textContent = 'MSE ' + mse(ot, os).toPrecision(3);
+    }
+    drawPca(b);
+  }
+  function drawPca(b) {
+    const dpr = devicePixelRatio || 1, W = pc.clientWidth, H = pc.clientHeight; if (!W) return;
+    pc.width = W * dpr; pc.height = H * dpr; const g = pc.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const O = L.pca.obs, P = L.pca.pred; // O: T x 2 flattened, P: I*(K+1) x 2
+    const pts = []; for (let i = 0; i < O.length; i += 2) pts.push([O[i], O[i + 1]]);
+    let fan = [];
+    if (b) for (let j = 0; j <= K; j++) { const n = 2 * (b.i * (K + 1) + j); fan.push([P[n], P[n + 1]]); }
+    const all = pts.concat(fan); let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y] of all) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const pad = 14, sc = Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - 2 * pad) / (y1 - y0 || 1));
+    const X = x => pad + (x - x0) * sc + ((W - 2 * pad) - (x1 - x0) * sc) / 2, Y = y => H - pad - (y - y0) * sc - ((H - 2 * pad) - (y1 - y0) * sc) / 2;
+    const mute = cssColor('--mute'), fg = cssColor('--ink');
+    g.strokeStyle = mute; g.globalAlpha = 0.5; g.lineWidth = 1; g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke(); g.globalAlpha = 1;
+    const now = L.obs_steps.findLastIndex ? L.obs_steps.findLastIndex(s => s <= step) : -1;
+    g.fillStyle = mute; pts.forEach(([x, y], i) => { if (L.obs_steps[i] <= step) { g.beginPath(); g.arc(X(x), Y(y), 1.6, 0, 7); g.fill(); } });
+    if (b) {
+      // observed at the predicted steps
+      g.strokeStyle = '#0a5cff'; g.lineWidth = 2.5; g.beginPath(); let first = true;
+      for (let j = 0; j <= K; j++) { const tt = b.s + (j ? L.offsets[j - 1] : 0); if (!obsAt.has(tt)) continue; const [x, y] = pts[obsAt.get(tt)]; if (first) { g.moveTo(X(x), Y(y)); first = false; } else g.lineTo(X(x), Y(y)); }
+      g.stroke();
+      g.strokeStyle = fg; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); fan.forEach(([x, y], j) => j ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke(); g.setLineDash([]);
+      fan.forEach(([x, y], j) => { if (!j) { g.strokeStyle = fg; g.lineWidth = 1.5; g.beginPath(); g.arc(X(x), Y(y), 5, 0, 7); g.stroke(); return; } g.fillStyle = ramp(j - 1, K); g.beginPath(); g.arc(X(x), Y(y), j - 1 === b.j ? 6 : 3.5, 0, 7); g.fill(); if (j - 1 === b.j) { g.strokeStyle = fg; g.lineWidth = 1.5; g.stroke(); } });
+    }
+    if (now >= 0) { const [x, y] = pts[now]; g.fillStyle = fg; g.beginPath(); g.arc(X(x), Y(y), 5, 0, 7); g.fill(); }
+    g.fillStyle = mute; g.font = '11px system-ui'; g.fillText(`PC1 ${(100 * L.pca.explained[0]).toFixed(0)}% · PC2 ${(100 * L.pca.explained[1]).toFixed(0)}%`, 4, 12);
+  }
+  return {draw};
+}
+async function loadLatents(box, token) {
+  const L = await api(`api/latent?run=${encodeURIComponent(run.path)}&ep=${encodeURIComponent(data.ep)}`);
+  if (token !== loadToken || L.error) return;
+  const view = LatentView(box, L); charts.push(view); buildPanels(); view.draw();
+}
+let loadToken = 0;
+
+// ---------- plot list (which panels are shown) ----------
+const HIDDEN_DEFAULT = ['Action, arm joints 1–7', 'Joint state, arm joints 1–7', 'End effector position (x, y, z)', 'Static tactile_error.png'];
+const store = { get() { try { const v = localStorage.getItem('evalViewerHidden'); return v ? JSON.parse(v) : HIDDEN_DEFAULT; } catch { return HIDDEN_DEFAULT; } },
+                set(v) { try { localStorage.setItem('evalViewerHidden', JSON.stringify(v)); } catch {} } };
+let hidden = new Set(store.get());
+const GROUPS = [['3D', k => /^3D/.test(k)], ['Tactile prediction', k => /^Tactile prediction|^Latest inference|^Tactile latents/.test(k)], ['Contact and gripper', k => /^Tactile min depth|^Gripper/.test(k)], ['Task state', k => !/^Action|^Joint|^End effector|\.png$/.test(k)], ['Robot arm', k => /^Action|^Joint|^End effector/.test(k)], ['Static image', k => /\.png$/.test(k)]];
+function applyPanels() {
+  document.querySelectorAll('#charts [data-key]').forEach(el => el.classList.toggle('hidden', hidden.has(el.dataset.key)));
+  requestAnimationFrame(() => charts.forEach(c => c.draw()));
+}
+function buildPanels() {
+  const keys = [...document.querySelectorAll('#charts [data-key]')].map(el => el.dataset.key);
+  const used = new Set(), html = [];
+  for (const [g, test] of GROUPS) {
+    const ks = keys.filter(k => !used.has(k) && test(k)); ks.forEach(k => used.add(k));
+    if (!ks.length) continue;
+    html.push(`<div class="grp">${esc(g)}</div>` + ks.map(k => `<label><input type="checkbox" data-k="${esc(k)}"${hidden.has(k) ? '' : ' checked'}>${esc(k)}</label>`).join(''));
+  }
+  $('panelList').className = ''; $('panelList').innerHTML = html.join('') || '<span class="note">No plots for this episode (video only).</span>';
+  applyPanels();
+}
+$('panelList').addEventListener('change', e => { const k = e.target.dataset.k; if (k == null) return; if (e.target.checked) hidden.delete(k); else hidden.add(k); store.set([...hidden]); applyPanels(); });
+$('pAll').addEventListener('click', () => { document.querySelectorAll('#panelList input').forEach(i => { i.checked = true; hidden.delete(i.dataset.k); }); store.set([...hidden]); applyPanels(); });
+$('pNone').addEventListener('click', () => { document.querySelectorAll('#panelList input').forEach(i => { i.checked = false; hidden.add(i.dataset.k); }); store.set([...hidden]); applyPanels(); });
+
+// ---------- controls ----------
+function pause() { const v = $('video'); if (!v.paused) v.pause(); $('play').textContent = '▶'; }
+$('play').addEventListener('click', () => { const v = $('video'); if (v.paused) { if (frameOfStep(step) >= Math.floor(v.duration * FPS) - 1) setStep(0); v.play(); $('play').textContent = '❚❚'; if (!raf) raf = requestAnimationFrame(followVideo); } else pause(); });
+$('prev').addEventListener('click', () => { pause(); setStep(step - 1); });
+$('next').addEventListener('click', () => { pause(); setStep(step + 1); });
+$('slider').addEventListener('input', e => { pause(); setStep(+e.target.value); });
+$('rate').addEventListener('change', e => { $('video').playbackRate = +e.target.value; });
+$('video').addEventListener('loadedmetadata', () => { if (!stepsList()) $('slider').max = maxStep(); setStep(step); });
+$('video').addEventListener('error', () => { const v = $('video'); if (v.src) $('sync').textContent = `Video could not be loaded (${v.error ? 'code ' + v.error.code : 'unknown'}): ${decodeURIComponent(v.src)}`; });
+$('video').addEventListener('seeked', () => { if ($('video').paused) for (const c of charts) c.draw(); });
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input[type=search],select')) return;
+  if (e.key === ' ') { e.preventDefault(); $('play').click(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); pause(); setStep(step - (e.shiftKey ? 10 : 1)); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); pause(); setStep(step + (e.shiftKey ? 10 : 1)); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const list = eps.filter(x => epFilter === 'all' || x.result === epFilter); const i = list.findIndex(x => x.ep === ep);
+    const j = i + (e.key === 'ArrowDown' ? 1 : -1); if (list[j]) { e.preventDefault(); selectEp(list[j].ep); }
+  }
+});
+$('policy').addEventListener('change', fillTasks);
+$('task').addEventListener('change', renderRuns);
+$('q').addEventListener('input', renderRuns);
+$('runs').addEventListener('click', e => { const it = e.target.closest('.item'); if (it) selectRun(it.dataset.p); });
+$('eps').addEventListener('click', e => {
+  const b = e.target.closest('button[data-f]');
+  if (b) { epFilter = b.dataset.f; $('epFilter').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderEps(); return; }
+  const it = e.target.closest('.item'); if (it) selectEp(it.dataset.e);
+});
+const ro = new ResizeObserver(() => charts.forEach(c => c.draw())); ro.observe(document.querySelector('main'));
+window.addEventListener('hashchange', () => { const h = new URLSearchParams(location.hash.slice(1)); if (run && h.get('run') === run.path && h.get('ep') && h.get('ep') !== ep) selectEp(h.get('ep')); });
+loadRuns(true).catch(err => { $('title').textContent = 'Could not load runs: ' + err.message; });
+}
+</script>
+</body>
+</html>
