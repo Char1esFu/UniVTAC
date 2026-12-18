@@ -359,6 +359,48 @@ class Store:
                 continue
         return {}
 
+    def sensors(self, run: Path, task: str) -> dict:
+        """What the simulator gave (tactile sensor type of the task config) and what the policy used (cameras, tactile
+        streams and frames, state) from the checkpoint config, as two short lines."""
+        out = {}
+        log = run / "log.log"
+        sensor = None
+        if log.exists():
+            with log.open(errors="replace") as f:
+                head = f.read(20_000)
+            m = re.search(r"Task Config: (\S+)", head)
+            if m and Path(m.group(1)).exists():
+                m2 = re.search(r"^sensor_type:\s*(\S+)", Path(m.group(1)).read_text(), re.M)
+                sensor = m2.group(1) if m2 else None
+        names = {"gsmini": "GelSight Mini", "gf225": "GF225", "xensews": "Xense WS"}
+        bench = "head + wrist" if task in ("insert_tube", "lift_can") else "head"  # cameras of the released benchmark policies
+        out["sim"] = (f"tactile: {names.get(sensor, sensor or '?')} ({sensor or '?'}) on both fingers; cameras rendered: head, "
+                      f"wrist; benchmark cameras for {task}: {bench}")
+        cfg = self.ckpt_config(run, task)
+        if cfg:
+            feats = list((cfg.get("input_features") or {}).keys())
+            tkeys = cfg.get("tactile_keys") or []
+            cams = [k.split(".")[-1] for k in feats if k.startswith("observation.images.") and k not in tkeys]
+            parts = ["cameras " + (" + ".join(cams) if cams else "none")]
+            if tkeys:
+                side = {"ll": "left", "lr": "right"}
+                streams = [side.get(k.split("tactile_")[-1].split("_")[0], k) + (" marker" if k.endswith("_marker") else "") for k in tkeys]
+                hist = cfg.get("tactile_history_offsets") or [0]
+                fut = cfg.get("tactile_future_offsets") or [cfg.get("tactile_future_stride", 0) * (i + 1) for i in range(cfg.get("tactile_future_steps", 0))]
+                t = f"touch: {' / '.join(streams)} images, frames {', '.join('t' + (str(h) if h else '') for h in hist)}"
+                if fut:
+                    t += f", predicts +{fut[0]}..+{fut[-1]}"
+                if cfg.get("tactile_innovation"):
+                    t += f", with o - p of the plan {cfg.get('tactile_pred_from')} steps back"
+                parts.append(t)
+            else:
+                parts.append("no touch")
+            parts.append("joint state" if cfg.get("use_state") else "no state")
+            out["policy"] = "; ".join(parts)
+        else:
+            out["policy"] = "unknown (no checkpoint config.json found locally)"
+        return out
+
     def offsets(self, run: Path, task: str, n_future: int) -> tuple[list[int], str]:
         """Future tactile offsets of the run's checkpoint (config.json), else a guess from their number."""
         cfg = self._run_config(run)
@@ -396,7 +438,7 @@ class Store:
         files = self.episode_files(run, ep)
         out = {"ep": ep, "video": self.rel(files["video.mp4"]) if "video.mp4" in files else None,
                "png": self.rel(files["tactile_error.png"]) if "tactile_error.png" in files else None,
-               "video_frequency": VIDEO_FREQUENCY}
+               "video_frequency": VIDEO_FREQUENCY, "sensors": self.sensors(run, task)}
         if "episode.json" in files:
             out["episode"] = json.loads(files["episode.json"].read_text())
         if "steps.npz" in files:

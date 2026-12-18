@@ -83,7 +83,7 @@ canvas.c3{height:480px;cursor:grab;border-radius:4px;background:light-dark(#fafb
 </aside>
 <main>
 <div id="content">
-  <div id="head"><h2 id="title">Select a run and an episode</h2><div id="meta"></div></div>
+  <div id="head"><h2 id="title">Select a run and an episode</h2><div id="meta"></div><div id="sensors" class="note"></div></div>
   <video id="video" muted playsinline preload="auto"></video>
   <div id="ctl">
     <button id="play" title="Play / pause (space)">▶</button>
@@ -333,6 +333,8 @@ function showEpisode() {
   const e = eps.find(x => x.ep === data.ep) || {};
   $('title').innerHTML = `${esc(run.task)} · seed ${esc(e.seed)} · <span class="${esc(e.result)}">${esc(e.result)}</span>`;
   $('meta').textContent = `${run.setting} · ${run.date} · ${stepsLabel(e, true)}` + (e.early_stop ? ' · early stop: ' + Object.entries(e.info).filter(([k]) => k !== 'early_stop').map(([k, x]) => `${k}=${typeof x === 'number' ? x.toPrecision(3) : x}`).join(', ') : '');
+  const sn = data.sensors || {};
+  $('sensors').innerHTML = (sn.sim ? `<b>sim</b> ${esc(sn.sim)}` : '') + (sn.policy ? `<br><b>policy input</b> ${esc(sn.policy)}` : '');
   const box = $('charts'); box.innerHTML = ''; charts = [];
   const st = stepsList();
   $('slider').max = st ? st[st.length - 1] : 0;
