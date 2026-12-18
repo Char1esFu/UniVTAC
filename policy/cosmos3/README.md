@@ -22,6 +22,10 @@ to it over HTTP, as the SmolVLA deploy of UniVTAC does.
        python scripts/eval_policy.py put_bottle_in_shelf clean cosmos3/deploy --headless
    ```
 
+   `--ckpt <step>[-ema]` evaluates another checkpoint of the run, copied to a subdirectory named by the 6-digit
+   step, e.g. `checkpoints/020000/pretrained_model` to `{task}_{TRAIN_CONFIG}/020000` for `--ckpt 20000` and
+   `checkpoints/020000/pretrained_model_ema` to `{task}_{TRAIN_CONFIG}/020000-ema` for `--ckpt 20000-ema`.
+
 Execution: chunks of 50 actions, the first `cosmos3_replan_every` (10) executed, then the next chunk is sampled,
 guided by Real-Time Chunking towards the rest of the previous one (`cosmos3_rtc`). Results go to
 `eval_result/cosmos3/{task}/deploy/{TRAIN_CONFIG}-rtc10/`. On an RTX 4090 a chunk takes about 0.7 s (bfloat16,
