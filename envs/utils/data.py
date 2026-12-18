@@ -234,10 +234,12 @@ class VideoHandler:
     def __init__(self):
         self.ffmpeg = None
         
-    def reset(self, video_path, video_size):
+    def reset(self, video_path, video_size, episode_dir:bool=False):
         if self.ffmpeg is not None:
             self.close()
 
+        # episode_dir: at close, move to <dir>/<seed>_<result>/video.mp4 instead of renaming to <seed>_<result>.mp4
+        self.episode_dir = episode_dir
         self.video_path = Path(video_path)
         self.video_path.parent.mkdir(parents=True, exist_ok=True)
         self.video_size = video_size
@@ -280,6 +282,11 @@ class VideoHandler:
         # del self.stream
 
         if result is not None:
-            new_name = self.video_path.parent / f"{self.video_path.stem}_{result}.mp4"
-            self.video_path.rename(new_name)
+            if getattr(self, 'episode_dir', False):
+                out = self.video_path.parent / f"{self.video_path.stem}_{result}"
+                out.mkdir(parents=True, exist_ok=True)  # the policy's debug records may share it
+                self.video_path.replace(out / 'video.mp4')
+            else:
+                new_name = self.video_path.parent / f"{self.video_path.stem}_{result}.mp4"
+                self.video_path.rename(new_name)
         self.ffmpeg = None

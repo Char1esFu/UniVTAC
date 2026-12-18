@@ -140,6 +140,9 @@ class BaseTaskCfg(DirectRLEnvCfg):
     step_lim = 300
 
     save_dir = "auto"
+    # eval only: one folder per episode, results/<seed>_<result>/video.mp4 (next to a policy's debug records)
+    # instead of video/<seed>_<result>.mp4. Set by eval_policy.py from the deploy config key `episode_dirs`.
+    episode_dirs = False
     obs_data_type = {}
 
     save_frequency = 1
@@ -260,6 +263,7 @@ class BaseTask(UipcRLEnv):
         
         self.cfg = cfg
         self.render_outdated = True
+        self.mode = mode  # _setup_save reads it
 
         self._setup_save()
         self.rng = np.random.default_rng()
@@ -342,7 +346,10 @@ class BaseTask(UipcRLEnv):
         self.save_root.mkdir(parents=True, exist_ok=True)
         self.tmp_save_dir = self.save_root / '.cache' / str(self.cfg.seed)
         self.save_path = self.save_root / 'hdf5' / f'{self.cfg.seed}.hdf5'
-        self.save_video_path = self.save_root / 'video' / f'{self.cfg.seed}.mp4'
+        if self.mode == 'eval' and self.cfg.episode_dirs:
+            self.save_video_path = self.save_root / 'results' / f'{self.cfg.seed}.mp4'  # moved at the end
+        else:
+            self.save_video_path = self.save_root / 'video' / f'{self.cfg.seed}.mp4'
         self.metadata_path = self.save_root / 'metadata.json'
 
         self.cfg.uipc_sim.workspace = str(self.save_root / 'scene')
@@ -439,7 +446,8 @@ class BaseTask(UipcRLEnv):
             )
 
         if self.cfg.video_frequency > 0:
-            self.video_handler.reset(self.save_video_path, self.cfg.video_size)
+            self.video_handler.reset(self.save_video_path, self.cfg.video_size,
+                                     episode_dir=self.mode == 'eval' and self.cfg.episode_dirs)
         if instructions is not None:
             self.instruction = self.rng.choice(instructions)
         

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import warnings
 from collections import defaultdict
 from pathlib import Path
@@ -123,13 +122,16 @@ class EpisodeRecorder:
             self.model[f"{k}_step"].append(step)
 
     def finish(self, episode_metadata: dict | None) -> Path:
-        """Write the episode to `debug/<seed>_<result>/` (the result from the eval's metadata.json)."""
+        """Write the episode to `<debug_root>/<seed>_<result>/` (the result from the eval's metadata.json).
+
+        The folder may already hold the episode video (`results/<seed>_<result>/video.mp4`), so only this recorder's
+        own files are replaced, the folder is kept."""
         meta = episode_metadata or {}
         result = str(meta.get("result", "unfinished"))
         out = self.debug_root / f"{self.seed}_{result}"
-        if out.exists():
-            shutil.rmtree(out)
-        out.mkdir(parents=True)
+        out.mkdir(parents=True, exist_ok=True)
+        for name in ("steps.npz", "model.npz", "episode.json"):
+            (out / name).unlink(missing_ok=True)
         np.savez_compressed(out / "steps.npz", **{k: np.stack(v) for k, v in self.steps.items() if _stackable(v)})
         if self.model:
             np.savez_compressed(out / "model.npz", **{k: np.stack(v) for k, v in self.model.items() if _stackable(v)})

@@ -54,6 +54,12 @@ parser.add_argument(
     default=100
 )
 parser.add_argument(
+    "--ckpt",
+    type=str,
+    default=None,
+    help="Checkpoint of the run to evaluate, for the policies that support it (cosmos3: <step>[-ema])"
+)
+parser.add_argument(
     "--print_only",
     action='store_true',
 )
@@ -237,12 +243,17 @@ def main():
 
     task_module = importlib.import_module(f"envs.{task_file_name}")
     policy_module = importlib.import_module(f"policy.{policy_name}")
+    if args_cli.ckpt is not None:
+        if not getattr(policy_module, 'SUPPORTS_CKPT_ARG', False):
+            raise ValueError(f"--ckpt is not supported by policy {policy_name}")
+        deploy_config['ckpt'] = args_cli.ckpt
     
     curr_time = time.strftime(r'%Y-%m-%d_%H:%M:%S')
     run_tag = get_run_tag(policy_module, deploy_config)
 
     env_cfg:BaseTaskCfg = task_module.TaskCfg()
     env_cfg.save_dir = Path('eval_result') / policy_name / task_file_name / deploy_config_file.stem / run_tag / curr_time
+    env_cfg.episode_dirs = bool(deploy_config.get('episode_dirs', False))  # results/<seed>_<result>/ per episode
     env_cfg.decimation = task_config.get("decimation", env_cfg.decimation)
     env_cfg.obs_data_type = task_config.get("observations", {})
     env_cfg.save_frequency = task_config.get("save_frequency", env_cfg.save_frequency)
