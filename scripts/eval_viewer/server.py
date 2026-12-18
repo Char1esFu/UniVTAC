@@ -466,13 +466,20 @@ class Store:
                 win = {"history": history, "steps": m["window_attention_step"].astype(int).tolist(),
                        "attention": [[_round(layer, 4) for layer in inf] for inf in att]}
                 if "window_innovation" in m.files:
-                    pred_from = int(cfg.get("tactile_pred_from", 10))
-                    future = set(cfg.get("tactile_future_offsets") or [cfg.get("tactile_future_stride", 1) * (k + 1) for k in range(cfg.get("tactile_future_steps", 16))])
-                    win["innovation_offsets"] = [j for j in history if pred_from + j in future]
+                    n = m["window_innovation"].shape[-1]
+                    if n == len(history):  # every history frame (the age of p is recorded per frame)
+                        win["innovation_offsets"] = history
+                    else:  # first close-loop deploy: only the frames the plan tactile_pred_from back predicted
+                        pred_from = cfg.get("tactile_pred_from", 10)
+                        pred_from = int(pred_from[0] if isinstance(pred_from, list) else pred_from)
+                        future = set(cfg.get("tactile_future_offsets") or [cfg.get("tactile_future_stride", 1) * (k + 1) for k in range(cfg.get("tactile_future_steps", 16))])
+                        win["innovation_offsets"] = [j for j in history if pred_from + j in future]
+                        if len(win["innovation_offsets"]) != n:  # no checkpoint config
+                            win["innovation_offsets"] = history[len(history) - n:]
                     win["innovation_steps"] = m["window_innovation_step"].astype(int).tolist()
                     win["innovation"] = [_round(v, 5) for v in m["window_innovation"].astype(np.float32)]
-                    if len(win["innovation_offsets"]) != m["window_innovation"].shape[-1]:  # no checkpoint config
-                        win["innovation_offsets"] = history[len(history) - m["window_innovation"].shape[-1]:]
+                    if "window_pred_age" in m.files:
+                        win["pred_age"] = m["window_pred_age"].astype(int).tolist()
                     if "window_from_plan" in m.files:
                         win["from_plan"] = m["window_from_plan"].astype(int).tolist()
                 out["window"] = win
