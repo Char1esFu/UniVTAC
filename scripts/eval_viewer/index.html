@@ -538,12 +538,22 @@ function ThreeDView(box, G) {
 function ChecksView(box, C, st, result) {
   const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = 'Success conditions';
   // early stops: "good" = not triggered
-  const rows = [...C.success.map(r => ({...r, kind: 'success', good: r.ok})), ...C.early.map(r => ({...r, kind: 'early', good: r.ok.map(x => 1 - x)}))];
+  const rows = [...C.success.map((r, k) => ({...r, kind: 'success', good: r.ok, fin: C.final && C.final.success[k]})),
+                ...C.early.map((r, k) => ({...r, kind: 'early', good: r.ok.map(x => 1 - x), fin: C.final && C.final.early[k]}))];
+  const fmt = v => v === null || v === undefined ? '—' : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toPrecision(3));
+  const finCell = r => {
+    if (!r.fin) return `<span class="note">${result === 'success' && r.kind === 'success' ? 'not recorded' : '—'}</span>`;
+    const good = r.kind === 'early' ? !r.fin.ok : r.fin.ok;
+    return `<span style="color:${good ? '#2e9d57' : '#e05a4a'}">${fmt(r.fin.value)} ${r.kind === 'early' ? (r.fin.ok ? 'stop' : 'ok') : (r.fin.ok ? '✓' : '✗')}</span>`;
+  };
+  const finAll = C.final ? `<b style="color:${C.final.all ? '#2e9d57' : '#e05a4a'}">${C.final.all ? 'all ✓' : 'not all'}</b>`
+    : result === 'success' ? '<b style="color:#2e9d57">success</b> <span class="note">(eval result; state not recorded)</span>' : '<span class="note">—</span>';
   wrap.innerHTML = `<div class="top"><h3>Success conditions</h3><span class="note">${esc(C.text)} · limit ${C.limit} actions</span></div>
-  <div style="display:grid;grid-template-columns:minmax(220px,auto) 90px 1fr;gap:3px 10px;align-items:center;font-size:12px">
-  ${rows.map((r, k) => `<span${r.kind === 'early' ? ' style="color:#e8a33d"' : ''}>${r.kind === 'early' ? 'early stop: ' : ''}${esc(r.label)}</span><span class="cv" data-k="${k}" style="font-variant-numeric:tabular-nums"></span><canvas class="cs" data-k="${k}" style="height:12px;width:100%"></canvas>`).join('')}
-  <span><b>all success conditions</b></span><span class="cvAll"></span><canvas class="csAll" style="height:12px;width:100%"></canvas></div>
-  <div class="note">Each row is the state when the policy chose that step's action, before the action is executed; the success check runs after the action. Green: the success condition holds (early stop: not triggered), red: it does not (early stop: triggered), grey: not checked.${result === 'success' ? ' <b>This episode succeeded after its last action</b>, whose resulting state is not recorded (marked ✓ at the end of the strip).' : ''}</div>`;
+  <div style="display:grid;grid-template-columns:minmax(220px,auto) 90px 1fr 150px;gap:3px 10px;align-items:center;font-size:12px">
+  <span class="note">condition</span><span class="note">at this step</span><span class="note">over the episode (white: this step)</span><span class="note">after the last action</span>
+  ${rows.map((r, k) => `<span${r.kind === 'early' ? ' style="color:#e8a33d"' : ''}>${r.kind === 'early' ? 'early stop: ' : ''}${esc(r.label)}</span><span class="cv" data-k="${k}" style="font-variant-numeric:tabular-nums"></span><canvas class="cs" data-k="${k}" style="height:12px;width:100%"></canvas><span style="font-variant-numeric:tabular-nums">${finCell(r)}</span>`).join('')}
+  <span><b>all success conditions</b></span><span class="cvAll"></span><canvas class="csAll" style="height:12px;width:100%"></canvas><span>${finAll}</span></div>
+  <div class="note">"At this step" is the state when the policy chose the step's action, before it was executed; the eval checks success after each action, so the success of the last action shows only in the last column (state after it, recorded since 2026-12-18; older episodes: the eval result). Green: the success condition holds (early stop: not triggered), red: it does not (early stop: triggered), grey: not checked.</div>`;
   box.appendChild(wrap);
   const cv = [...wrap.querySelectorAll('.cv')], cs = [...wrap.querySelectorAll('.cs')];
   const N = st.length;
@@ -557,16 +567,13 @@ function ChecksView(box, C, st, result) {
   function draw() {
     let i = st.findIndex(x => x >= step); if (i < 0) i = N - 1;
     rows.forEach((r, k) => {
-      const v = r.value[i], fmt = v === null ? '—' : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toPrecision(3));
-      cv[k].textContent = v === null ? '—' : fmt + (r.kind === 'early' ? (r.ok[i] ? ' stop' : ' ok') : (r.ok[i] ? ' ✓' : ' ✗'));
+      const v = r.value[i];
+      cv[k].textContent = v === null ? '—' : fmt(v) + (r.kind === 'early' ? (r.ok[i] ? ' stop' : ' ok') : (r.ok[i] ? ' ✓' : ' ✗'));
       cv[k].style.color = v === null ? '' : r.good[i] ? '#2e9d57' : '#e05a4a';
       strip(cs[k], r.good, r.value);
     });
-    const last = i === N - 1 && result === 'success';
-    wrap.querySelector('.cvAll').textContent = C.all[i] ? 'all ✓' : last ? 'after this action ✓' : 'not yet';
-    wrap.querySelector('.cvAll').style.color = C.all[i] || last ? '#2e9d57' : '';
-    const cAll = wrap.querySelector('.csAll'); strip(cAll, C.all, null);
-    if (result === 'success') { const g = cAll.getContext('2d'), W = cAll.clientWidth, H = cAll.clientHeight; g.fillStyle = '#2e9d57'; g.fillRect(W - 6, 0, 6, H); g.fillStyle = '#fff'; g.font = 'bold 10px system-ui'; g.fillText('✓', W - 6, H - 2); }
+    const a = wrap.querySelector('.cvAll'); a.textContent = C.all[i] ? 'all ✓' : 'not all'; a.style.color = C.all[i] ? '#2e9d57' : '';
+    strip(wrap.querySelector('.csAll'), C.all, null);
   }
   return {draw};
 }

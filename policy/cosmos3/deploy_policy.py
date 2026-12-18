@@ -636,7 +636,13 @@ class Policy(BasePolicy):
         # Trained on embodiment/joint: 7 arm joints + 2 mirrored finger joints; take_action("qpos") takes
         # 7 arm joints + 1 gripper value.
         action_t = torch.from_numpy(action[:8].copy()).to(task.device).float()
-        return task.take_action(action_t, action_type="qpos")
+        result = task.take_action(action_t, action_type="qpos")
+        if self.debug and self._recorder is not None:  # the state after this action (the last one ends the episode)
+            try:
+                self._recorder.record_after(task)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[cosmos3] debug record after the action failed: {exc!r}", flush=True)
+        return result
 
     def _record(self, task, observation, action) -> None:
         """Debug record of this step (after the policy acted; never raises into the eval)."""

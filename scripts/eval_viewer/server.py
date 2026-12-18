@@ -98,12 +98,24 @@ SUCCESS = {
 _OPS = {">": np.greater, "<": np.less, ">=": np.greater_equal}
 
 
-def success_checks(task: str, s) -> dict | None:
-    """Per step, the value of every success / early-stop condition of the task and whether it holds."""
+def success_checks(task: str, s, final_state: dict | None = None) -> dict | None:
+    """Per step (the state when the step's action was chosen), the value of every success / early-stop condition of
+    the task and whether it holds; with `final_state` (episode.json, the state after the last action) the same for it."""
     spec = SUCCESS.get(task)
     if spec is None:
         return None
-    f = {k: np.asarray(s[k], dtype=np.float64) for k in s.files}
+    out = _checks(task, spec, {k: np.asarray(s[k], dtype=np.float64) for k in s.files})
+    out["final"] = None
+    if final_state:
+        f = {k: np.asarray(v, dtype=np.float64)[None] for k, v in final_state.items() if isinstance(v, (int, float, list))}
+        fin = _checks(task, spec, f)
+        out["final"] = {"success": [{"label": r["label"], "value": r["value"][0], "ok": r["ok"][0]} for r in fin["success"]],
+                        "early": [{"label": r["label"], "value": r["value"][0], "ok": r["ok"][0]} for r in fin["early"]],
+                        "all": fin["all"][0], "step": int(final_state.get("step", -1))}
+    return out
+
+
+def _checks(task: str, spec: dict, f: dict) -> dict:
     n = len(f["step"])
     if task == "lift_bottle" and "bottle_in_target" in f:
         rot = quat_wxyz_to_mat(f["bottle_in_target"]).reshape(-1, 3, 3)
@@ -406,7 +418,7 @@ class Store:
                     fields[k] = [_round(a[:, j]) for j in range(a.shape[1])]
             out["fields"] = fields
             out["geom"] = self.geometry(s, out.get("episode", {}).get("constants", {}), task)
-            out["checks"] = success_checks(task, s)
+            out["checks"] = success_checks(task, s, out.get("episode", {}).get("final_state"))
         if "model.npz" in files:
             m = np.load(files["model.npz"])
             if "pred_tactile" in m.files and "obs_tactile" in m.files:

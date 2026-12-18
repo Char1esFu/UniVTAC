@@ -70,6 +70,7 @@ class EpisodeRecorder:
         self.model: dict[str, list] = defaultdict(list)
         self._last_state: dict[str, np.ndarray] = {}
         self._warned: set[str] = set()
+        self.final_state: dict[str, Any] = {}  # the ground truth after the latest executed action (`record_after`)
         self.constants = self._safe("episode_constants", self.episode_constants, task) or {}
 
     # --- to override ---------------------------------------------------------------------------------------
@@ -121,6 +122,16 @@ class EpisodeRecorder:
             self.model[k].append(np.asarray(v))
             self.model[f"{k}_step"].append(step)
 
+    def record_after(self, task) -> None:
+        """The ground truth after the action of the step was executed (and the success check ran). Each call replaces
+        the previous one, so at the end of the episode it is the state after the last action, which no `record` row
+        holds (rows are taken before their action); written to episode.json as `final_state`."""
+        state = self._safe("task_state", self.task_state, task)
+        if state is not None:
+            self.final_state = {"step": int(task.take_action_cnt), "sim_step": int(task.step_count),
+                                "eval_success": bool(getattr(task, "eval_success", False)),
+                                **{k: _numeric(v) for k, v in state.items()}}
+
     def finish(self, episode_metadata: dict | None) -> Path:
         """Write the episode to `<debug_root>/<seed>_<result>/` (the result from the eval's metadata.json).
 
@@ -136,7 +147,7 @@ class EpisodeRecorder:
         if self.model:
             np.savez_compressed(out / "model.npz", **{k: np.stack(v) for k, v in self.model.items() if _stackable(v)})
         info = {"seed": self.seed, "result": result, "recorder": type(self).__name__, "num_steps": len(self.steps.get("step", [])),
-                "eval_metadata": meta, "constants": _jsonable(self.constants)}
+                "eval_metadata": meta, "constants": _jsonable(self.constants), "final_state": _jsonable(self.final_state)}
         (out / "episode.json").write_text(json.dumps(info, indent=2, default=_jsonable))
         return out
 
