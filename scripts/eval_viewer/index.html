@@ -59,15 +59,7 @@ details summary{cursor:pointer;color:var(--mute);margin:8px 0}
 @media(max-width:900px){body{grid-template-columns:1fr;height:auto;overflow:auto}aside{max-height:50vh}.row2{grid-template-columns:1fr}main{grid-template-columns:1fr}#panels{position:static;max-height:none;order:-1}}
 label.chk{font-size:12px;color:var(--mute);white-space:nowrap}
 #png{max-width:1100px;width:100%;margin-top:6px}
-.lat{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:10px}
-.heat{display:grid;grid-template-columns:auto repeat(5,minmax(0,1fr));gap:4px 6px;align-items:center;font-size:12px}
-.heat canvas{height:auto;aspect-ratio:2/1;image-rendering:pixelated;cursor:default;border:1px solid var(--line)}
-.heat .h{color:var(--mute);text-align:center}
-.heat .v{color:var(--mute);text-align:center;font-variant-numeric:tabular-nums}
 #latSel{width:auto}
-.cbar{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--mute);margin-top:4px}
-.cbar i{display:inline-block;width:120px;height:8px;background:linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b)}
-@media(max-width:900px){.lat{grid-template-columns:1fr}}
 .ctl3{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
 .ctl3 select{width:auto;padding:1px 4px;font-size:12px}
 .views button{font:inherit;font-size:11px;padding:1px 6px;margin-left:2px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
@@ -346,6 +338,7 @@ function showEpisode() {
   $('slider').max = st ? st[st.length - 1] : 0;
   $('sync').textContent = data.frame_steps ? `Video: one frame every ${data.video_frequency} executed steps (${data.frame_steps.length} frames); the slider moves by step, the video shows the latest frame.` : (data.steps ? '' : 'No debug records for this run: video only.');
   const N = st ? st[st.length - 1] : undefined;
+  if (data.checks && st) charts.push(ChecksView(box, data.checks, st));
   if (data.geom && st) charts.push(ThreeDView(box, data.geom));
   const t = data.tactile;
   if (t) {
@@ -357,7 +350,7 @@ function showEpisode() {
       extra: `<div><label class="chk"><input type="checkbox" class="optLog"${opt.log ? ' checked' : ''}> log scale</label> <label class="chk"><input type="checkbox" class="optNc"${opt.noChange ? ' checked' : ''}> "no change" baseline (dashed)</label></div>`,
       note: `x = step t of the observation, one line per offset k (${t.offsets_source}). Dotted verticals: inferences. Click a legend entry to hide or show an offset. "no change": MSE(obs[t − k], obs[t]), the error of predicting that the touch stays as it is.`}));
     charts.push(InferenceChart(row, t));
-    const lat = document.createElement('div'); box.appendChild(lat);
+    const lat = document.createElement('div'); lat.className = 'note'; lat.textContent = 'Tactile latents: loading (the run\'s shared map takes ~10 s the first time)…'; box.appendChild(lat);
     loadLatents(lat, ++loadToken).catch(err => { lat.textContent = 'Latents could not be loaded: ' + err.message; });
   }
   const f = data.fields || {};
@@ -376,6 +369,7 @@ function showEpisode() {
   if (f.action) add('Action, arm joints 1–7', f.action.slice(0, 7).map((y, j) => S('a' + (j + 1), y, j)));
   if (f.joint) add('Joint state, arm joints 1–7', f.joint.slice(0, 7).map((y, j) => S('q' + (j + 1), y, j)));
   if (f.ee) add('End effector position (x, y, z)', f.ee.slice(0, 3).map((y, j) => S('xyz'[j], y, j)));
+  if (data.window) charts.push(WindowView(box, data.window));
   if (data.png) box.insertAdjacentHTML('beforeend', `<div class="chart" data-key="Static tactile_error.png"><div class="top"><h3>Static tactile_error.png</h3></div><img id="png" src="files/${data.png.split('/').map(encodeURIComponent).join('/')}" alt="tactile error plot"></div>`);
   box.querySelectorAll('.optLog').forEach(b => b.addEventListener('change', e => { opt.log = e.target.checked; charts.forEach(c => c.draw()); }));
   box.querySelectorAll('.optNc').forEach(b => b.addEventListener('change', e => { opt.noChange = e.target.checked; charts.forEach(c => c.draw()); }));
@@ -406,8 +400,8 @@ function ThreeDView(box, G) {
       ${others.map(r => `<option value="seed:${esc(r.path)}">seed ${esc(seed)} in ${esc(r.setting)} · ${esc(r.date)}${r.episodes ? ` (${r.success}/${r.episodes})` : ''}</option>`).join('')}
       ${others.map(r => `<option value="all:${esc(r.path)}">all episodes of ${esc(r.setting)} · ${esc(r.date)}</option>`).join('')}
     </select></label><span class="note c3ovinfo"></span></div>
-    <canvas class="c3"></canvas><div class="note c3info"></div>
-    <div class="note">Drag: rotate · shift-drag or right-drag: pan · wheel: zoom · click on the path: go to that step · double-click: fit. Path: gripper centre from Panda forward kinematics of the joint states (the flange matches the recorded ee). Objects: purple wireframe = bounding box (cylinder where round) of the USD asset at the current pose, dashed = path of its origin, axes x red, y green, z blue (4 cm); grey wireframes and small axes = constant poses from episode.json (start poses: axes only). Grid: 5 cm, z = 0. Overlays follow the slider by step.</div>`;
+    <canvas class="c3"></canvas><div class="note c3info"></div>`;
+  wrap.querySelector('.top h3').insertAdjacentHTML('beforeend', ` <span class="help" title="Drag: rotate · shift/right-drag: pan · wheel: zoom · click the path: go to that step · double-click: fit.\nPath: gripper centre (Panda FK of the joint states), dark → light = first → last step (or by speed).\nObjects: purple = asset bounding box at the current pose, dashed = path of its origin, axes x red / y green / z blue (4 cm); grey = constant poses of episode.json. Grid 5 cm, z = 0." style="cursor:help;font-weight:normal;opacity:.6">ⓘ</span>`);
   box.appendChild(wrap);
   const cv = wrap.querySelector('canvas'), q = c => wrap.querySelector(c);
   const ov = q('.c3ov'); if ([...ov.options].some(o => o.value === ov3)) ov.value = ov3; else ov3 = '';
@@ -515,10 +509,10 @@ function ThreeDView(box, G) {
     }
     dot(G.tcp[i], 5, cssColor('--acc'), cssColor('--bg'));
     // info line
-    const objTxt = objs.map(([k, o]) => `${k.replace(/_pose$/, '')} (${o.p[i].map(v => (1000 * v).toFixed(0)).join(', ')}) mm, ${(1000 * Math.hypot(...o.p[i].map((v, j) => v - G.tcp[i][j]))).toFixed(0)} mm from gripper`).join(' · ');
-    q('.c3info').innerHTML = `step ${st[i]} · gripper centre (${G.tcp[i].map(v => (1000 * v).toFixed(1)).join(', ')}) mm · speed ${speed[i].toFixed(2)} mm/step` +
-      (G.fingers ? ` · fingers ${(1000 * (G.fingers[i][0] + G.fingers[i][1])).toFixed(1)} mm apart` : '') + (objTxt ? ' · ' + objTxt : '') +
-      (bySpeed ? ` · colour: 0 → ${vmax.toFixed(2)} mm/step (97th percentile), dark → light` : ' · colour: first → last step, dark → light');
+    const objTxt = objs.map(([k, o]) => `${k.replace(/_pose$/, '')} ${(1000 * Math.hypot(...o.p[i].map((v, j) => v - G.tcp[i][j]))).toFixed(0)} mm away`).join(' · ');
+    q('.c3info').innerHTML = `step ${st[i]} · ${speed[i].toFixed(2)} mm/step` +
+      (G.fingers ? ` · fingers ${(1000 * (G.fingers[i][0] + G.fingers[i][1])).toFixed(1)} mm` : '') + (objTxt ? ' · ' + objTxt : '') +
+      (bySpeed ? ` · colour 0 → ${vmax.toFixed(2)} mm/step` : '');
   }
   // interaction
   let drag = null;
@@ -540,34 +534,97 @@ function ThreeDView(box, G) {
   return {draw};
 }
 
+// ---------- success conditions of the task ----------
+function ChecksView(box, C, st) {
+  const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = 'Success conditions';
+  // early stops: "good" = not triggered
+  const rows = [...C.success.map(r => ({...r, kind: 'success', good: r.ok})), ...C.early.map(r => ({...r, kind: 'early', good: r.ok.map(x => 1 - x)}))];
+  wrap.innerHTML = `<div class="top"><h3>Success conditions</h3><span class="note">${esc(C.text)} · limit ${C.limit} actions</span></div>
+  <div style="display:grid;grid-template-columns:minmax(220px,auto) 90px 1fr;gap:3px 10px;align-items:center;font-size:12px">
+  ${rows.map((r, k) => `<span${r.kind === 'early' ? ' style="color:#e8a33d"' : ''}>${r.kind === 'early' ? 'early stop: ' : ''}${esc(r.label)}</span><span class="cv" data-k="${k}" style="font-variant-numeric:tabular-nums"></span><canvas class="cs" data-k="${k}" style="height:12px;width:100%"></canvas>`).join('')}
+  <span><b>all success conditions</b></span><span class="cvAll"></span><canvas class="csAll" style="height:12px;width:100%"></canvas></div>
+  <div class="note">Green: the success condition holds (early stop: not triggered), red: it does not (early stop: triggered), grey: not checked. The recorded state is the one before the step's action is executed, so an episode that succeeds on its last action shows its last row just before success.</div>`;
+  box.appendChild(wrap);
+  const cv = [...wrap.querySelectorAll('.cv')], cs = [...wrap.querySelectorAll('.cs')];
+  const N = st.length;
+  function strip(cvs, ok, vals) {
+    const dpr = devicePixelRatio || 1, W = cvs.clientWidth, H = cvs.clientHeight; if (!W) return;
+    cvs.width = W * dpr; cvs.height = H * dpr; const g = cvs.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = W / N;
+    for (let n = 0; n < N; n++) { g.fillStyle = vals && vals[n] === null ? '#555' : ok[n] ? '#2e9d57' : '#c0392b'; g.fillRect(n * w, 0, Math.ceil(w), H); }
+    const i = Math.max(0, st.findIndex(x => x >= step)); g.fillStyle = '#fff'; g.fillRect(i * w - 1, 0, 2, H);
+  }
+  function draw() {
+    let i = st.findIndex(x => x >= step); if (i < 0) i = N - 1;
+    rows.forEach((r, k) => {
+      const v = r.value[i], fmt = v === null ? '—' : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toPrecision(3));
+      cv[k].textContent = v === null ? '—' : fmt + (r.kind === 'early' ? (r.ok[i] ? ' stop' : ' ok') : (r.ok[i] ? ' ✓' : ' ✗'));
+      cv[k].style.color = v === null ? '' : r.good[i] ? '#2e9d57' : '#e05a4a';
+      strip(cs[k], r.good, r.value);
+    });
+    wrap.querySelector('.cvAll').textContent = C.all[i] ? 'all ✓' : 'not yet';
+    strip(wrap.querySelector('.csAll'), C.all, null);
+  }
+  return {draw};
+}
+
+// ---------- closed-loop tactile window ----------
+// Per inference: the share of the action queries' attention on every history frame (brighter = more attention), and
+// o - p of the frames the last plan predicted. Shown for the latest inference at or before the slider step.
+function WindowView(box, W) {
+  const H = W.history.length, N = W.steps.length, L = N ? W.attention[0].length : 0;
+  const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = 'Tactile window: attention and o − p';
+  wrap.innerHTML = `<div class="top"><h3>Tactile window: attention and o − p</h3><label class="chk">layers <select class="wLayer"><option value="mean">mean of all ${L}</option>${[...Array(L)].map((_, l) => `<option value="${l}">layer ${l}</option>`).join('')}</select></label></div>
+  <div class="note wInfo"></div><div class="wCells" style="display:grid;grid-template-columns:repeat(${H},1fr);gap:4px;margin:6px 0"></div>
+  <canvas class="wHeat" style="width:100%;height:${Math.max(60, 14 * H)}px"></canvas>
+  <div class="note">Cells: the history frames t + j of the inference (oldest left), brightness = share of the action tokens' attention on the frame (both sensors; scaled to the largest share in the episode), with o − p (MSE of observed minus the last plan's prediction) where the model gets it. Strip: the same share over the episode, one column per inference, oldest frame on top; the line marks the current inference.</div>`;
+  box.appendChild(wrap);
+  const sel = wrap.querySelector('.wLayer'), cells = wrap.querySelector('.wCells'), info = wrap.querySelector('.wInfo'), heat = wrap.querySelector('.wHeat');
+  sel.addEventListener('change', () => draw());
+  const share = (i) => { const a = W.attention[i]; if (sel.value !== 'mean') return a[+sel.value]; return a[0].map((_, h) => a.reduce((x, l) => x + l[h], 0) / a.length); };
+  const innovAt = new Map((W.innovation_steps || []).map((s, i) => [s, i]));
+  function current() { let i = -1; W.steps.forEach((s, k) => { if (s <= step) i = k; }); return i; }
+  function draw() {
+    const rows = [...Array(N)].map((_, i) => share(i));
+    const vmax = Math.max(1e-9, ...rows.flat());
+    const i = current();
+    if (i < 0) { info.textContent = 'No inference yet at this step.'; cells.innerHTML = ''; } else {
+      const a = rows[i], k = innovAt.get(W.steps[i]);
+      info.innerHTML = `inference at step <b>${W.steps[i]}</b> · attention of the actions on the ${H} history frames together: <b>${(100 * a.reduce((x, y) => x + y, 0)).toFixed(2)}%</b>`;
+      cells.innerHTML = a.map((v, h) => {
+        const j = W.history[h], g = Math.round(255 * Math.min(1, v / vmax)), m = W.innovation_offsets ? W.innovation_offsets.indexOf(j) : -1;
+        const inn = k !== undefined && m >= 0 ? `<br>o − p ${W.innovation[k][m].toPrecision(3)}${W.from_plan && !W.from_plan[k][m] ? ' (no plan yet)' : ''}` : '';
+        return `<div style="background:rgb(${g},${g},${Math.round(g * 0.6)});color:${g > 140 ? '#111' : '#eee'};padding:6px 4px;border-radius:4px;text-align:center;font-size:12px">t${j ? j : ''}${j === 0 ? ' (now)' : ''}<br>${(100 * v).toFixed(2)}%${inn}</div>`;
+      }).join('');
+    }
+    const dpr = devicePixelRatio || 1, Wd = heat.clientWidth, Hd = heat.clientHeight; if (!Wd) return;
+    heat.width = Wd * dpr; heat.height = Hd * dpr; const g = heat.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, Wd, Hd);
+    const cw = Wd / Math.max(N, 1), ch = Hd / H;
+    rows.forEach((a, c) => a.forEach((v, h) => { const b = Math.round(255 * Math.min(1, v / vmax)); g.fillStyle = `rgb(${b},${b},${Math.round(b * 0.6)})`; g.fillRect(c * cw, h * ch, Math.ceil(cw), Math.ceil(ch)); }));
+    if (i >= 0) { g.strokeStyle = '#ff3b30'; g.lineWidth = 2; g.beginPath(); g.moveTo((i + 0.5) * cw, 0); g.lineTo((i + 0.5) * cw, Hd); g.stroke(); }
+  }
+  return {draw};
+}
+
 // ---------- tactile latents ----------
 const F16 = (() => { const t = new Float32Array(65536); for (let h = 0; h < 65536; h++) { const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, f = h & 1023; t[h] = e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024); } return t; })();
 function f16(b64) { const bin = atob(b64), u = new Uint16Array(bin.length / 2); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); const out = new Float32Array(u.length); for (let i = 0; i < u.length; i++) out[i] = F16[u[i]]; return out; }
-function diverge(v) { // -1..1 -> blue, white, red
-  const t = Math.max(-1, Math.min(1, v)), a = Math.abs(t);
-  const c = t < 0 ? [33, 102, 172] : [178, 24, 43];
-  return [247 + (c[0] - 247) * a, 247 + (c[1] - 247) * a, 247 + (c[2] - 247) * a];
-}
 function LatentView(box, L) {
-  const S = L.sensors, D = L.dims, K = L.offsets.length, I = L.inference_steps.length, T = L.obs_steps.length;
+  const S = L.sensors, D = L.dims, K = L.offsets.length;
   const obs = f16(L.obs), pred = f16(L.pred);
   const obsAt = new Map(L.obs_steps.map((s, i) => [s, i]));
   const ov = (i, k) => obs.subarray((i * S + k) * D, (i * S + k + 1) * D);
   const pv = (i, j, k) => pred.subarray(((i * (K + 1) + j) * S + k) * D, ((i * (K + 1) + j) * S + k + 1) * D);
-  const vmax = L.value_range[0].map((lo, k) => Math.max(Math.abs(lo), Math.abs(L.value_range[1][k])));
-  const cols = 32, rows = Math.ceil(D / cols);
   const wrap = document.createElement('div'); wrap.className = 'chart'; wrap.dataset.key = 'Tactile latents at the current step';
-  const names = ['obs(s): at the inference', 'obs(t): observed now', 'pred(s → t)', 'pred − obs(t): error', 'obs(t) − obs(s): real change'];
-  wrap.innerHTML = `<div class="top"><h3>Tactile latents at the current step</h3><label class="chk">prediction <select id="latSel"><option value="auto">latest inference that reached t</option>${L.offsets.map(o => `<option value="${o}">made ${o} steps before (+${o})</option>`).join('')}</select></label></div>
-  <div class="lat"><div><div class="note" id="latInfo"></div><div class="heat">${[...Array(S)].map((_, k) => `<span class="h"></span>${names.map(n => `<span class="h">${n}</span>`).join('')}<span class="h">${['left', 'right'][k] || 's' + k}</span>${names.map(() => `<canvas width="${cols}" height="${rows}"></canvas>`).join('')}<span></span>${names.map(() => '<span class="v"></span>').join('')}`).join('')}</div>
-  <div class="cbar"><span>values ±${vmax.map(v => v.toFixed(1)).join(' / ')}, differences ±${L.diff_max.map(v => v.toFixed(1)).join(' / ')}</span><i></i></div>
-  <div class="note">${D} latent dims per sensor as a ${rows} × ${cols} grid, ordered by their variance over this episode (most varying top left); the order has no spatial meaning. Differences use their own scale (99th percentile of |pred − obs| in the episode).</div></div>
-  <div><canvas id="pca" style="height:300px"></canvas><div class="note">PCA of the observed latents of this episode (both sensors, ${(100 * (L.pca.explained[0] + L.pca.explained[1])).toFixed(0)}% of their variance). Grey: observed trajectory, black dot: now. Coloured: the ${K} predictions of the selected inference (enlarged: the one shown on the left) (ring: its reconstruction of obs(s)), blue: what was observed at those steps.</div></div></div>`;
+  wrap.innerHTML = `<div class="top"><h3>Tactile latents at the current step</h3><label class="chk">prediction <select class="latSel"><option value="auto">latest inference that reached t</option>${L.offsets.map(o => `<option value="${o}">made ${o} steps before (+${o})</option>`).join('')}</select></label></div>
+  <div class="note latInfo"></div><div class="latErr" style="font-variant-numeric:tabular-nums;margin:4px 0 8px"></div>
+  <div style="display:flex;gap:14px;align-items:center;font-size:12px"><label class="chk"><input type="checkbox" class="latSucc" checked> success episodes</label><label class="chk"><input type="checkbox" class="latFail"> failed episodes</label><span class="note">PC1 ${(100 * L.pca.explained[0]).toFixed(0)}% · PC2 ${(100 * L.pca.explained[1]).toFixed(0)}% of the run's tactile variance</span></div>
+  <canvas class="pca" style="height:360px;width:100%"></canvas>
+  <div class="note">One 2-D map (PCA of the observed latents, both sensors) for all episodes of this run, so they can be compared: faint green / red = the other successful / failed episodes, this episode coloured by step (dark → light) up to now, black dot = now, ▼ gripper closes, ▲ opens. Dashed fan: the predictions of the selected inference (ring: its reconstruction of the current frame), blue: what was observed at those steps.</div>`;
   box.appendChild(wrap);
-  const cvs = [...wrap.querySelectorAll('.heat canvas')], vals = [...wrap.querySelectorAll('.heat .v')];
-  const sel = wrap.querySelector('#latSel'), info = wrap.querySelector('#latInfo'), pc = wrap.querySelector('#pca');
-  sel.addEventListener('change', () => draw());
-  function pick() { // inference i and offset index j whose target is the latest at or before the current step
+  const q = c => wrap.querySelector(c), pc = q('.pca'), sel = q('.latSel');
+  [sel, q('.latSucc'), q('.latFail')].forEach(el => el.addEventListener('change', () => draw()));
+  function pick() {
     const fixed = sel.value === 'auto' ? null : +sel.value;
     let best = null;
     L.inference_steps.forEach((s, i) => {
@@ -580,59 +637,55 @@ function LatentView(box, L) {
     });
     return best;
   }
-  function paint(cv, vec, ord, scale) {
-    const g = cv.getContext('2d'), img = g.createImageData(cols, rows);
-    for (let n = 0; n < cols * rows; n++) { const d = ord[n]; const c = d === undefined ? [128, 128, 128] : diverge(vec[d] / scale); img.data.set([c[0], c[1], c[2], 255], 4 * n); }
-    g.putImageData(img, 0, 0);
-  }
   const mse = (a, b) => { let x = 0; for (let d = 0; d < a.length; d++) x += (a[d] - b[d]) ** 2; return x / a.length; };
   function draw() {
     const b = pick();
-    if (!b) { info.textContent = 'No prediction has reached the current step yet.'; cvs.forEach(c => c.getContext('2d').clearRect(0, 0, cols, rows)); vals.forEach(v => v.textContent = ''); drawPca(null); return; }
-    info.innerHTML = `inference at step <b>${b.s}</b>, prediction +${b.o} for step <b>${b.t}</b>${b.t !== step ? ` (no prediction targets step ${step} itself; this is the latest that did)` : ''}`;
-    const is = obsAt.get(b.s), it = obsAt.get(b.t);
-    for (let k = 0; k < S; k++) {
-      const os = ov(is, k), ot = ov(it, k), p = pv(b.i, b.j + 1, k);
-      const err = p.map((x, d) => x - ot[d]), chg = ot.map((x, d) => x - os[d]);
-      const c = cvs.slice(5 * k, 5 * k + 5), v = vals.slice(5 * k, 5 * k + 5), ord = L.order[k];
-      paint(c[0], os, ord, vmax[k]); paint(c[1], ot, ord, vmax[k]); paint(c[2], p, ord, vmax[k]);
-      paint(c[3], err, ord, L.diff_max[k]); paint(c[4], chg, ord, L.diff_max[k]);
-      v[0].textContent = ''; v[1].textContent = ''; v[2].textContent = '';
-      v[3].textContent = 'MSE ' + mse(p, ot).toPrecision(3); v[4].textContent = 'MSE ' + mse(ot, os).toPrecision(3);
+    if (!b) { q('.latInfo').textContent = 'No prediction has reached the current step yet.'; q('.latErr').innerHTML = ''; }
+    else {
+      q('.latInfo').innerHTML = `inference at step <b>${b.s}</b>, prediction +${b.o} for step <b>${b.t}</b>${b.t !== step ? ` (latest prediction that reached step ${step})` : ''}`;
+      const is = obsAt.get(b.s), it = obsAt.get(b.t);
+      q('.latErr').innerHTML = [...Array(S)].map((_, k) => {
+        const e = mse(pv(b.i, b.j + 1, k), ov(it, k)), c = mse(ov(it, k), ov(is, k));
+        return `${['left', 'right'][k] || 's' + k}: prediction error <b>${e.toPrecision(3)}</b> · real change since the inference ${c.toPrecision(3)} · ratio ${(e / Math.max(c, 1e-9)).toFixed(1)}×`;
+      }).join('<br>');
     }
     drawPca(b);
   }
   function drawPca(b) {
     const dpr = devicePixelRatio || 1, W = pc.clientWidth, H = pc.clientHeight; if (!W) return;
     pc.width = W * dpr; pc.height = H * dpr; const g = pc.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const O = L.pca.obs, P = L.pca.pred; // O: T x 2 flattened, P: I*(K+1) x 2
-    const pts = []; for (let i = 0; i < O.length; i += 2) pts.push([O[i], O[i + 1]]);
-    let fan = [];
+    const xy = a => { const o = []; for (let i = 0; i < a.length; i += 2) o.push([a[i], a[i + 1]]); return o; };
+    const pts = xy(L.pca.obs), others = L.pca.others.map(p => ({ok: p.result === 'success', pts: xy(p.xy)}));
+    const showS = q('.latSucc').checked, showF = q('.latFail').checked;
+    let fan = []; const P = L.pca.pred;
     if (b) for (let j = 0; j <= K; j++) { const n = 2 * (b.i * (K + 1) + j); fan.push([P[n], P[n + 1]]); }
-    const all = pts.concat(fan); let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const [x, y] of all) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const all = pts.concat(fan, ...others.filter(o => o.ok ? showS : showF).map(o => o.pts));
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y] of all) { if (x === null) continue; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const pad = 14, sc = Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - 2 * pad) / (y1 - y0 || 1));
     const X = x => pad + (x - x0) * sc + ((W - 2 * pad) - (x1 - x0) * sc) / 2, Y = y => H - pad - (y - y0) * sc - ((H - 2 * pad) - (y1 - y0) * sc) / 2;
-    const mute = cssColor('--mute'), fg = cssColor('--ink');
-    g.strokeStyle = mute; g.globalAlpha = 0.5; g.lineWidth = 1; g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke(); g.globalAlpha = 1;
-    const now = L.obs_steps.findLastIndex ? L.obs_steps.findLastIndex(s => s <= step) : -1;
-    g.fillStyle = mute; pts.forEach(([x, y], i) => { if (L.obs_steps[i] <= step) { g.beginPath(); g.arc(X(x), Y(y), 1.6, 0, 7); g.fill(); } });
+    const line = (ps, col, w, alpha) => { g.strokeStyle = col; g.lineWidth = w; g.globalAlpha = alpha; g.beginPath(); ps.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke(); g.globalAlpha = 1; };
+    others.forEach(o => { if (o.ok ? showS : showF) line(o.pts, o.ok ? '#2e9d57' : '#c0392b', 1, 0.18); });
+    const fg = cssColor('--ink'), mute = cssColor('--mute');
+    line(pts, mute, 1, 0.35);  // the whole episode, faint
+    let now = -1; L.obs_steps.forEach((s, i) => { if (s <= step) now = i; });
+    for (let i = 1; i <= now; i++) { g.strokeStyle = ramp(i, L.obs_steps.length); g.lineWidth = 2.5; g.beginPath(); g.moveTo(X(pts[i - 1][0]), Y(pts[i - 1][1])); g.lineTo(X(pts[i][0]), Y(pts[i][1])); g.stroke(); }
+    L.events.forEach(e => { const i = obsAt.get(e.step); if (i === undefined) return; const [x, y] = pts[i]; g.fillStyle = e.kind === 'close' ? '#0a5cff' : '#e8a33d'; g.font = '13px system-ui'; g.fillText(e.kind === 'close' ? '▼' : '▲', X(x) - 5, Y(y) - 4); });
     if (b) {
-      // observed at the predicted steps
       g.strokeStyle = '#0a5cff'; g.lineWidth = 2.5; g.beginPath(); let first = true;
       for (let j = 0; j <= K; j++) { const tt = b.s + (j ? L.offsets[j - 1] : 0); if (!obsAt.has(tt)) continue; const [x, y] = pts[obsAt.get(tt)]; if (first) { g.moveTo(X(x), Y(y)); first = false; } else g.lineTo(X(x), Y(y)); }
       g.stroke();
       g.strokeStyle = fg; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); fan.forEach(([x, y], j) => j ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke(); g.setLineDash([]);
-      fan.forEach(([x, y], j) => { if (!j) { g.strokeStyle = fg; g.lineWidth = 1.5; g.beginPath(); g.arc(X(x), Y(y), 5, 0, 7); g.stroke(); return; } g.fillStyle = ramp(j - 1, K); g.beginPath(); g.arc(X(x), Y(y), j - 1 === b.j ? 6 : 3.5, 0, 7); g.fill(); if (j - 1 === b.j) { g.strokeStyle = fg; g.lineWidth = 1.5; g.stroke(); } });
+      fan.forEach(([x, y], j) => { if (!j) { g.strokeStyle = fg; g.lineWidth = 1.5; g.beginPath(); g.arc(X(x), Y(y), 5, 0, 7); g.stroke(); return; } g.fillStyle = ramp(j - 1, K); g.beginPath(); g.arc(X(x), Y(y), j - 1 === b.j ? 6 : 3.5, 0, 7); g.fill(); });
     }
     if (now >= 0) { const [x, y] = pts[now]; g.fillStyle = fg; g.beginPath(); g.arc(X(x), Y(y), 5, 0, 7); g.fill(); }
-    g.fillStyle = mute; g.font = '11px system-ui'; g.fillText(`PC1 ${(100 * L.pca.explained[0]).toFixed(0)}% · PC2 ${(100 * L.pca.explained[1]).toFixed(0)}%`, 4, 12);
   }
   return {draw};
 }
 async function loadLatents(box, token) {
   const L = await api(`api/latent?run=${encodeURIComponent(run.path)}&ep=${encodeURIComponent(data.ep)}`);
-  if (token !== loadToken || L.error) return;
+  if (token !== loadToken || L.error) { if (token === loadToken) box.textContent = 'Tactile latents: ' + L.error; return; }
+  box.textContent = ''; box.className = '';
   const view = LatentView(box, L); charts.push(view); buildPanels(); view.draw();
 }
 let loadToken = 0;
@@ -642,7 +695,7 @@ const HIDDEN_DEFAULT = ['Action, arm joints 1–7', 'Joint state, arm joints 1�
 const store = { get() { try { const v = localStorage.getItem('evalViewerHidden'); return v ? JSON.parse(v) : HIDDEN_DEFAULT; } catch { return HIDDEN_DEFAULT; } },
                 set(v) { try { localStorage.setItem('evalViewerHidden', JSON.stringify(v)); } catch {} } };
 let hidden = new Set(store.get());
-const GROUPS = [['3D', k => /^3D/.test(k)], ['Tactile prediction', k => /^Tactile prediction|^Latest inference|^Tactile latents/.test(k)], ['Contact and gripper', k => /^Tactile min depth|^Gripper/.test(k)], ['Task state', k => !/^Action|^Joint|^End effector|\.png$/.test(k)], ['Robot arm', k => /^Action|^Joint|^End effector/.test(k)], ['Static image', k => /\.png$/.test(k)]];
+const GROUPS = [['Task', k => /^Success conditions/.test(k)], ['3D', k => /^3D/.test(k)], ['Tactile prediction', k => /^Tactile prediction|^Latest inference|^Tactile latents/.test(k)], ['Tactile window', k => /^Tactile window/.test(k)], ['Contact and gripper', k => /^Tactile min depth|^Gripper/.test(k)], ['Task state', k => !/^Action|^Joint|^End effector|\.png$/.test(k)], ['Robot arm', k => /^Action|^Joint|^End effector/.test(k)], ['Static image', k => /\.png$/.test(k)]];
 function applyPanels() {
   document.querySelectorAll('#charts [data-key]').forEach(el => el.classList.toggle('hidden', hidden.has(el.dataset.key)));
   requestAnimationFrame(() => charts.forEach(c => c.draw()));

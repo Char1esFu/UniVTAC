@@ -55,6 +55,87 @@ TASK_SHAPES = {"lift_bottle": {"bottle_pose": "Bottle", "bottle_start_pose": "Bo
                "insert_hole": {"prism_pose": "TestTube", "prism_start_pose": "TestTube"}}
 
 
+# Success / early-stop checks of the UniVTAC tasks (envs/<task>.py, checked after every action), on the fields of the
+# task recorders (policy/_debug/tasks.py). Each condition: (label, field, column or "abs:col", scale, op, threshold).
+# Values are shown scaled (mm for metres). "lim" is the action limit (cfg.step_lim).
+_MM = 1000.0
+SUCCESS = {
+    "lift_bottle": {"lim": 500, "text": "bottle stands at the target in front of the wall, resting on the table",
+        "success": [("x to target > -20 mm (pushed to the wall)", "bottle_in_target", 0, _MM, ">", -20),
+                    ("|y| to target < 100 mm", "bottle_in_target", "abs:1", _MM, "<", 100),
+                    ("|z| to target < 1 mm (on the table, released)", "bottle_in_target", "abs:2", _MM, "<", 1),
+                    ("upright |x axis · z| > 0.99", "bottle_x_up", None, 1, ">", 0.99)],
+        "early": [("after 300 actions: lying (x axis along world x) > 0.99", "lying_after_300", None, 1, ">", 0.99)]},
+    "lift_can": {"lim": 300, "text": "can upright with its bottom within 10 mm of the table (release not required)",
+        "success": [("can z < 10 mm", "can_pose", 2, _MM, "<", 10),
+                    ("upright |x axis · z| > 0.99", "can_x_up", None, 1, ">", 0.99)],
+        "early": [("tactile min depth < 20 (pressed too hard)", "tactile_min_depth", "min", 1, "<", 20),
+                  ("in-hand drift > 50 mm while standing", "can_drift_standing", None, _MM, ">", 50)]},
+    "pull_out_key": {"lim": 300, "text": "key turned, pulled out above 90 mm and upright, slot not turned, hand still at the key",
+        "success": [("key height > 90 mm", "key_height", None, _MM, ">", 90),
+                    ("key upright z · z > 0.965", "key_up", None, 1, ">", 0.965),
+                    ("slot not turned x · x > 0.99", "slot_x_rotate", None, 1, ">", 0.99),
+                    ("hand-key z gap < 140 mm", "ee_key_z_gap", None, _MM, "<", 140)],
+        "early": [("hand-key z gap >= 140 mm", "ee_key_z_gap", None, _MM, ">=", 140),
+                  ("slot turned x · x < 0.99", "slot_x_rotate", None, 1, "<", 0.99)]},
+    "put_bottle_in_shelf": {"lim": 300, "text": "bottle within (20, 100, 20) mm of the place target and upright",
+        "success": [("|x| to target < 20 mm", "bottle_in_target", "abs:0", _MM, "<", 20),
+                    ("|y| to target < 100 mm", "bottle_in_target", "abs:1", _MM, "<", 100),
+                    ("|z| to target < 20 mm", "bottle_in_target", "abs:2", _MM, "<", 20),
+                    ("upright z · z > 0.965", "bottle_z_up", None, 1, ">", 0.965)],
+        "early": [("tactile min depth < 20 (pressed too hard)", "tactile_min_depth", "min", 1, "<", 20)]},
+    "insert_tube": {"lim": 300, "text": "prism inside the hole: centred, deep enough, aligned, not slipped in the grasp",
+        "success": [("|x| to hole < 5 mm", "prism_xy_err", 0, _MM, "<", 5), ("|y| to hole < 5 mm", "prism_xy_err", 1, _MM, "<", 5),
+                    ("depth < -30 mm", "prism_depth", None, _MM, "<", -30), ("aligned z · z > 0.965", "prism_z_align", None, 1, ">", 0.965),
+                    ("in-hand slip < 30 mm", "inhand_bias", None, _MM, "<", 30)],
+        "early": [("in-hand slip > 30 mm", "inhand_bias", None, _MM, ">", 30)]},
+    "insert_hole": {"lim": 300, "text": "prism inside the tilted hole: centred, deep enough, aligned, not slipped in the grasp",
+        "success": [("|x| to target < 10 mm", "prism_xy_err", 0, _MM, "<", 10), ("|y| to target < 10 mm", "prism_xy_err", 1, _MM, "<", 10),
+                    ("depth < -40 mm", "prism_depth", None, _MM, "<", -40), ("aligned z · z > 0.99", "prism_z_align", None, 1, ">", 0.99),
+                    ("in-hand slip < 40 mm", "inhand_bias", None, _MM, "<", 40)],
+        "early": [("in-hand slip > 40 mm", "inhand_bias", None, _MM, ">", 40)]},
+}
+_OPS = {">": np.greater, "<": np.less, ">=": np.greater_equal}
+
+
+def success_checks(task: str, s) -> dict | None:
+    """Per step, the value of every success / early-stop condition of the task and whether it holds."""
+    spec = SUCCESS.get(task)
+    if spec is None:
+        return None
+    f = {k: np.asarray(s[k], dtype=np.float64) for k in s.files}
+    n = len(f["step"])
+    if task == "lift_bottle" and "bottle_in_target" in f:
+        rot = quat_wxyz_to_mat(f["bottle_in_target"]).reshape(-1, 3, 3)
+        f["lying_after_300"] = np.where(f["step"] >= 300, np.abs(rot[:, 0, 0]), np.nan)
+    if task == "lift_can" and "inhand_z_drift" in f and "can_z_up" in f:
+        f["can_drift_standing"] = np.where(f["can_z_up"] > 0.99, f["inhand_z_drift"], np.nan)
+
+    def rows(conds):
+        out = []
+        for label, key, col, scale, op, thr in conds:
+            if key not in f:
+                continue
+            a = f[key]
+            if col == "min":
+                a = a.min(axis=1)
+            elif isinstance(col, str):
+                a = np.abs(a[:, int(col[4:])])
+            elif col is not None:
+                a = a[:, col]
+            v = a * scale
+            ok = np.where(np.isnan(v), False, _OPS[op](np.nan_to_num(v, nan=0.0), thr))
+            out.append({"label": label, "value": _round(v, 4), "ok": ok.astype(int).tolist()})
+        return out
+
+    succ = rows(spec["success"])
+    all_ok = np.ones(n, dtype=bool)
+    for r in succ:
+        all_ok &= np.array(r["ok"], dtype=bool)
+    return {"text": spec["text"], "limit": spec["lim"], "success": succ, "all": all_ok.astype(int).tolist(),
+            "early": rows(spec.get("early", []))}
+
+
 def object_shape(task: str, key: str, constants: dict) -> dict | None:
     name = TASK_SHAPES.get(task, {}).get(key)
     if name == "Can":
@@ -249,6 +330,23 @@ class Store:
                     cfg[key] = m.group(1)
         return cfg
 
+    def ckpt_config(self, run: Path, task: str) -> dict:
+        """config.json of the run's checkpoint (the deploy's train config and ckpt from the eval log), {} if not found."""
+        cfg = self._run_config(run)
+        if "train_config_name" not in cfg:
+            return {}
+        base = Path(cfg.get("cosmos3_ckpt_root", "~/proj/cosmos3-wam/ckpt")).expanduser() / f"{task}_{cfg['train_config_name']}"
+        cands = []
+        if cfg.get("ckpt"):
+            step, _, ema = cfg["ckpt"].partition("-")
+            cands.append(base / (f"{int(step):06d}-{ema}" if ema else f"{int(step):06d}"))
+        for c in cands + [base, *sorted(base.glob("*/"))]:
+            try:
+                return json.loads((c / "config.json").read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+        return {}
+
     def offsets(self, run: Path, task: str, n_future: int) -> tuple[list[int], str]:
         """Future tactile offsets of the run's checkpoint (config.json), else a guess from their number."""
         cfg = self._run_config(run)
@@ -308,6 +406,7 @@ class Store:
                     fields[k] = [_round(a[:, j]) for j in range(a.shape[1])]
             out["fields"] = fields
             out["geom"] = self.geometry(s, out.get("episode", {}).get("constants", {}), task)
+            out["checks"] = success_checks(task, s)
         if "model.npz" in files:
             m = np.load(files["model.npz"])
             if "pred_tactile" in m.files and "obs_tactile" in m.files:
@@ -333,6 +432,25 @@ class Store:
                                   "pred_error": pred_err, "no_change_error": keep_err, "current_error": cur}
             if "chunk_step" in m.files:
                 out["chunk_steps"] = m["chunk_step"].astype(int).tolist()
+            if "window_attention" in m.files:  # closed-loop tactile window (cosmos3 close-loop deploy)
+                att = m["window_attention"].astype(np.float32)  # [inferences, layers, history frames]
+                cfg = self.ckpt_config(run, task)
+                history = sorted(int(o) for o in cfg.get("tactile_history_offsets", []))
+                if len(history) != att.shape[-1]:
+                    history = list(range(-att.shape[-1] + 1, 1))
+                win = {"history": history, "steps": m["window_attention_step"].astype(int).tolist(),
+                       "attention": [[_round(layer, 4) for layer in inf] for inf in att]}
+                if "window_innovation" in m.files:
+                    pred_from = int(cfg.get("tactile_pred_from", 10))
+                    future = set(cfg.get("tactile_future_offsets") or [cfg.get("tactile_future_stride", 1) * (k + 1) for k in range(cfg.get("tactile_future_steps", 16))])
+                    win["innovation_offsets"] = [j for j in history if pred_from + j in future]
+                    win["innovation_steps"] = m["window_innovation_step"].astype(int).tolist()
+                    win["innovation"] = [_round(v, 5) for v in m["window_innovation"].astype(np.float32)]
+                    if len(win["innovation_offsets"]) != m["window_innovation"].shape[-1]:  # no checkpoint config
+                        win["innovation_offsets"] = history[len(history) - m["window_innovation"].shape[-1]:]
+                    if "window_from_plan" in m.files:
+                        win["from_plan"] = m["window_from_plan"].astype(int).tolist()
+                out["window"] = win
         return out
 
 
@@ -341,9 +459,43 @@ def _b64(a: np.ndarray) -> str:
     return base64.b64encode(np.ascontiguousarray(a, dtype="<f2").tobytes()).decode()
 
 
+_PCA_CACHE: dict = {}
+
+
+def _run_pca(store: "Store", run: Path, stride: int = 4) -> dict | None:
+    """2-D PCA of the observed tactile latents (both sensors) of every episode of the run, so that all episodes share
+    one map; with each episode's subsampled path and result. Cached per run until metadata.json changes."""
+    meta = run / "metadata.json"
+    key = (str(run), meta.stat().st_mtime if meta.exists() else 0)
+    if key in _PCA_CACHE:
+        return _PCA_CACHE[key]
+    eps = []
+    for d in sorted((run / "results").glob("*_*/")) + sorted((run / "debug").glob("*_*/")):
+        f = d / "model.npz"
+        if not f.exists():
+            continue
+        try:
+            m = np.load(f)
+            obs = m["obs_tactile"].astype(np.float32)
+        except Exception:  # noqa: BLE001
+            continue
+        eps.append((d.name, obs.reshape(len(obs), -1)[::stride]))
+    if not eps:
+        return None
+    flat = np.concatenate([o for _, o in eps])
+    mean = flat.mean(axis=0)
+    var, vec = np.linalg.eigh(np.cov((flat - mean).T))  # ascending; faster than an SVD of all frames
+    comps = vec[:, ::-1][:, :2].T
+    out = {"mean": mean, "comps": comps, "explained": (var[::-1][:2] / max(var.sum(), 1e-12)).tolist(),
+           "paths": [{"ep": n, "result": n.split("_", 1)[1], "xy": _round((o - mean) @ comps.T, 5)} for n, o in eps]}
+    _PCA_CACHE.clear()
+    _PCA_CACHE[key] = out
+    return out
+
+
 def latent_payload(store: "Store", run_rel: str, ep: str) -> dict:
-    """Observed and predicted tactile latents of one episode, the dims ordered by their variance over the episode,
-    colour scales and a 2-D PCA of the observed latents (both sensors concatenated) with every latent projected."""
+    """Observed and predicted tactile latents of one episode (for the errors), and their projection on the 2-D PCA
+    shared by all episodes of the run, with the other episodes' paths and this episode's gripper close/open steps."""
     run = store.resolve(run_rel)
     task = run.relative_to(store.root).parts[1]
     files = store.episode_files(run, ep)
@@ -356,28 +508,24 @@ def latent_payload(store: "Store", run_rel: str, ep: str) -> dict:
     pred = m["pred_tactile"].astype(np.float32)  # [I, 1 + K, S, D]
     T, S, D = obs.shape
     offsets, _ = store.offsets(run, task, pred.shape[1] - 1)
-    order = [np.argsort(-obs[:, k].var(axis=0)).tolist() for k in range(S)]  # most varying dims first
-    obs_steps = m["obs_tactile_step"].astype(int).tolist()
-    inf_steps = m["pred_tactile_step"].astype(int).tolist()
-    at = {st: i for i, st in enumerate(obs_steps)}
-    diffs = []
-    for i, st in enumerate(inf_steps):
-        for k, off in enumerate(offsets):
-            if st + off in at:
-                diffs.append(np.abs(pred[i, k + 1] - obs[at[st + off]]))
-    value_lo = [float(np.percentile(obs[:, k], 1)) for k in range(S)]
-    value_hi = [float(np.percentile(obs[:, k], 99)) for k in range(S)]
-    diff_hi = [float(np.percentile(np.stack([d[k] for d in diffs]), 99)) if diffs else 1.0 for k in range(S)]
-    flat = obs.reshape(T, S * D)
-    mean = flat.mean(axis=0)
-    _, sv, vt = np.linalg.svd(flat - mean, full_matrices=False)
-    comps = vt[:2]
-    explained = (sv[:2] ** 2 / max((sv ** 2).sum(), 1e-12)).tolist()
-    proj = lambda a: ((a.reshape(-1, S * D) - mean) @ comps.T)
-    return {"sensors": S, "dims": D, "offsets": offsets, "obs_steps": obs_steps, "inference_steps": inf_steps,
-            "obs": _b64(obs), "pred": _b64(pred), "order": order,
-            "value_range": [value_lo, value_hi], "diff_max": diff_hi,
-            "pca": {"explained": explained, "obs": _round(proj(obs), 6), "pred": _round(proj(pred), 6)}}
+    pca = _run_pca(store, run)
+    proj = lambda a: (a.reshape(-1, S * D) - pca["mean"]) @ pca["comps"].T
+    events = []
+    if "steps.npz" in files:  # gripper command crossing half way between its extremes: close, then open
+        st = np.load(files["steps.npz"])
+        if "action" in st.files and st["action"].shape[1] > 7:
+            g, steps = st["action"][:, 7].astype(np.float64), st["step"].astype(int)
+            mid = (g.max() + g.min()) / 2
+            if g.max() - g.min() > 1e-4:
+                below = g < mid
+                for n in range(1, len(g)):
+                    if below[n] != below[n - 1]:
+                        events.append({"step": int(steps[n]), "kind": "close" if below[n] else "open"})
+    return {"sensors": S, "dims": D, "offsets": offsets, "obs_steps": m["obs_tactile_step"].astype(int).tolist(),
+            "inference_steps": m["pred_tactile_step"].astype(int).tolist(), "obs": _b64(obs), "pred": _b64(pred),
+            "events": events,
+            "pca": {"explained": pca["explained"], "obs": _round(proj(obs), 6), "pred": _round(proj(pred), 6),
+                    "others": [p for p in pca["paths"] if p["ep"] != ep]}}
 
 
 class Handler(BaseHTTPRequestHandler):
